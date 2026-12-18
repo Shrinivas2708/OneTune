@@ -1,0 +1,406 @@
+# OneTune on your own PC
+
+The whole backend runs on your Windows PC instead of Render. You start **one Docker Compose stack**. It runs Kubernetes (k3s) inside a container, k3s installs Argo CD by itself, and Argo CD pulls everything else from this repo: OneTune, the Cloudflare Tunnel, and VictoriaMetrics + Grafana. The database stays on **MongoDB Atlas**.
+
+You only need **Docker Desktop**. No kubectl, k3d or helm on the PC.
+
+---
+
+## 1. What runs where
+
+```
+ Phone app / admin site
+          |  https://api.onetune.shribuilds.in
+          v
+   Cloudflare edge (TLS, WAF, rate limits)
+          ^
+          |  outbound-only tunnel (your PC dials out; nothing dials in)
+ ┌────────┴──────── Docker Desktop: compose project "onetune-home" ───────────────────┐
+ │  secrets (one-shot)  ->  writes Secrets + Argo CD manifests for k3s               │
+ │  k3s container (Kubernetes)                                                       │
+ │    ns argocd      Argo CD  -- pulls --> github.com/Shrinivas2708/OneTune          │
+ │    ns onetune     cloudflared x2 -> api -> extractor / jiosaavn / spotify         │
+ │                                     \-> MongoDB Atlas (internet) <- nightly dump  │
+ │    ns monitoring  VMAgent -> VMSingle <- Grafana; kube-state-metrics, node-exp.   │
+ │  ui  ->  localhost:8080 (Argo CD), localhost:3001 (Grafana)                       │
+ └───────────────────────────────────────────────────────────────────────────────────┘
+          ^ images
+   GitHub Actions -> ghcr.io/shrinivas2708/onetune-*  (and bumps tags in deploy/k8s)
+```
+
+**Startup chain:** `docker compose up -d` -> `secrets` writes manifests -> `k3s` starts and auto-applies them -> Argo CD installs -> root app -> monitoring + OneTune.
+
+**Deploy flow afterwards:** push to `main` -> Actions builds images -> Actions commits new tags -> Argo CD syncs (checks every ~2 min) -> new pods.
+
+### Every service is its own pod
+
+Each one is a separate Kubernetes Deployment: it starts, restarts, scales and updates on its own, has its own memory limit and health check, and shows up separately in Grafana.
+
+| Namespace | Pod(s) | What it does |
+|---|---|---|
+| `onetune` | `api` | Bun/Hono API, the only thing the tunnel can reach |
+| | `extractor` | yt-dlp (YouTube) |
+| | `jiosaavn` | JioSaavn API |
+| | `spotify` | Spotify metadata / imports |
+| | `cloudflared` x2 | Cloudflare Tunnel connectors |
+| | `mongodb-backup-*` | Nightly job: dumps Atlas to a local volume |
+| `monitoring` | `vmsingle`, `vmagent`, `vm-operator` | Metrics storage, scraping, management |
+| | `grafana` | Dashboards |
+| | `kube-state-metrics`, `node-exporter` | Kubernetes and node metrics |
+| `argocd` | `argocd-server`, `-repo-server`, `-application-controller`, `-redis`, `-applicationset-controller` | GitOps |
+
+If `extractor` crashes, only `extractor` restarts; search keeps working on JioSaavn and Spotify.
+
+### Frontend: keep it on Vercel
+
+The website is static, the APK download page should work when your PC is off, and Vercel gives you a free CDN. Keep `website/` on Vercel with `VITE_API_URL=https://api.onetune.shribuilds.in`.
+
+---
+
+## 2. Read before you start
+
+- **Domain on Cloudflare:** `shribuilds.in` must use Cloudflare nameservers (free plan is fine).
+- **Cloudflare and audio:** YouTube audio is proxied through the API, so it passes through the tunnel. Cloudflare's CDN terms restrict serving video and other large files on Free/Pro/Business plans, and tunnel hostnames fall under those terms. Light household use is unlikely to be noticed, but it is a real risk. JioSaavn streams and all downloads go direct to the phone. Fallback if needed: Tailscale.
+- **MongoDB Atlas network access:** your home IP changes, so Atlas must allow it. Either keep `0.0.0.0/0` (what Render needed too) with a strong password, or add your current IP and update it when it changes (Atlas > Network Access).
+- **Use a dedicated Atlas user:** Atlas > Database Access > Add user with a long random password and only `readWrite` on the `OneTune` database. Don't use an admin user.
+- **Uptime = your PC's uptime.**
+- **Never run `docker compose down -v`.** The `-v` deletes the volumes that hold your database and passwords. Plain `down` is fine.
+
+---
+
+## 3. Prepare Windows (once)
+
+**Docker Desktop** (Settings)
+- General: **Start Docker Desktop when you sign in** = ON
+- General: **Expose daemon on tcp://localhost:2375 without TLS** = OFF
+- Docker Compose v2.24 or newer (any recent Docker Desktop)
+
+**Give WSL enough memory.** Create `%UserProfile%\.wslconfig`:
+
+```ini
+[wsl2]
+memory=10GB
+processors=6
+```
+
+Then in PowerShell: `wsl --shutdown`, and restart Docker Desktop.
+
+**Never sleep on AC power** (PowerShell as admin):
+
+```powershell
+powercfg /change standby-timeout-ac 0
+powercfg /change hibernate-timeout-ac 0
+```
+
+**Disk encryption:** BitLocker (Pro) or Device encryption (Home).
+
+**Router:** no port forwarding needed. Turn UPnP off if you can.
+
+---
+
+## 4. Build the images (once, then automatic)
+
+1. Merge this branch into `main`.
+2. GitHub > Actions > **Build images** > **Run workflow**.
+3. When it finishes, the bot commits real tags into `deploy/k8s/kustomization.yaml`. Until then tags say `initial` and OneTune pods can't start (Argo CD and monitoring still come up).
+4. Make the 4 packages public: GitHub > profile > Packages > each `onetune-*` > Package settings > Change visibility > **Public**. Images contain no secrets (`.dockerignore`).
+
+---
+
+## 5. Cloudflare Tunnel (get the token)
+
+**Free up the hostname**
+1. Render: api service > Settings > Custom Domains > remove `api.onetune.shribuilds.in`.
+2. Cloudflare > `shribuilds.in` > DNS: delete the existing `api.onetune` record.
+
+**Create the tunnel** (Zero Trust > Networks > Tunnels)
+1. **Create a tunnel** > **Cloudflared** > name `onetune-home`.
+2. Copy only the **token** (the long string after `--token`). Skip the install commands.
+3. **Public hostname** > Add: subdomain `api.onetune`, domain `shribuilds.in`, service `HTTP`, URL `api.onetune.svc.cluster.local:3000`.
+
+**Harden the zone** (`shribuilds.in` dashboard)
+- SSL/TLS > Edge Certificates: **Always Use HTTPS** ON, **Minimum TLS 1.2**
+- Security > WAF > **Rate limiting rules**: `URI Path starts with /v1/auth`, e.g. 10 requests / 10 s per IP, Block
+- Security > Bots: keep **Bot Fight Mode OFF** (it breaks the mobile app's API calls)
+
+---
+
+## 6. Start everything
+
+From the repo root (PowerShell, CMD or WSL all work):
+
+```bash
+cd deploy/home
+cp .env.example .env        # PowerShell: Copy-Item .env.example .env
+```
+
+Edit `deploy/home/.env`:
+- `MONGODB_URI=` **required**: your Atlas connection string, e.g. `mongodb+srv://onetune:PASSWORD@cluster0.xxxxx.mongodb.net/OneTune?retryWrites=true&w=majority` (URL-encode special characters in the password)
+- `TUNNEL_TOKEN=` paste the token from step 5
+- `JWT_SECRET=` optional: Render's value, so existing logins keep working
+- Optional YouTube cookies: put them at `secrets/youtube-cookies.txt` in the repo root
+
+Then:
+
+```bash
+docker compose up -d
+docker compose logs secrets        # SAVE the Grafana password it prints (first run only)
+```
+
+Wait 3 to 6 minutes on first start (images download), then open:
+- **Argo CD:** https://localhost:8080 (self-signed cert warning is expected), user `admin`
+- **Grafana:** http://localhost:3001, user `admin`
+
+Argo CD's first password:
+
+```bash
+docker compose exec k3s kubectl -n argocd get secret argocd-initial-admin-secret -o go-template='{{.data.password | base64decode}}'
+```
+
+Change it in Argo CD (User Info > Update password), save it, then delete the initial one:
+
+```bash
+docker compose exec k3s kubectl -n argocd delete secret argocd-initial-admin-secret
+```
+
+**Check it worked**
+
+```bash
+docker compose ps                                        # secrets exited 0; k3s and ui running
+docker compose exec k3s kubectl -n argocd get applications   # root, vmks, onetune: Synced / Healthy
+docker compose exec k3s kubectl get pods -A
+curl https://api.onetune.shribuilds.in/health
+```
+
+### Shortcut for kubectl
+
+All `kubectl` commands below run inside the k3s container. Add an alias once:
+
+```bash
+# WSL / Git Bash (~/.bashrc). Run from the repo root.
+alias k='docker compose -f deploy/home/compose.yaml exec -T k3s kubectl'
+```
+
+```powershell
+# PowerShell ($PROFILE). Run from the repo root.
+function k { docker compose -f deploy/home/compose.yaml exec -T k3s kubectl @args }
+```
+
+---
+
+## 7. What's inside the stack
+
+| Compose service | Job |
+|---|---|
+| `secrets` | One-shot. Generates passwords **once** (kept in the `state` volume), writes Namespaces + Secrets and the Argo CD manifests into k3s's auto-deploy folder. Reruns on every `up`, so editing `.env` and running `up -d` updates Secrets. |
+| `k3s` | Kubernetes v1.34 in a container. Applies everything in its manifests folder: Argo CD (Helm chart 10.20.12, Argo CD v3.6.6) and the `root` app. API only on 127.0.0.1:6443. Secrets encrypted at rest. Traefik and service LB disabled. |
+| `ui` | Keeps `kubectl port-forward` running for Argo CD (:8080) and Grafana (:3001), localhost only. |
+
+| Volume | Holds |
+|---|---|
+| `k3s-data` | Cluster state and every PersistentVolume (VictoriaMetrics, Grafana, Atlas backup copies) |
+| `state` | Generated Grafana password and fallback JWT secret |
+| `k3s-manifests`, `kubeconfig` | Generated on each start |
+
+**Argo CD layout (app of apps)**
+
+```
+deploy/home/k3s-manifests/argocd-root.yaml   creates App "root" -> deploy/argocd/apps
+deploy/argocd/apps/
+  projects.yaml    (wave -1)  AppProjects "onetune" and "platform"
+  monitoring.yaml          (wave 0)  App "vmks": victoria-metrics-k8s-stack 0.100.2
+  monitoring-extras.yaml   (wave 1)  App "monitoring-extras": OneTune dashboard + tunnel scrape
+  onetune.yaml             (wave 1)  App "onetune": deploy/k8s
+```
+
+- `onetune` project: only this repo, only the `onetune` namespace, never Secrets or RBAC.
+- `platform` project: only the VictoriaMetrics Helm repo (+ this repo for values), only `monitoring` / `kube-system`, cluster-wide objects allowed (the operator needs CRDs).
+- To add something: drop another Application into `deploy/argocd/apps/` and push.
+
+---
+
+## 8. Monitoring: VictoriaMetrics + Grafana
+
+Values: `deploy/monitoring/values.yaml`.
+
+| Component | Role |
+|---|---|
+| VM operator | Manages the VM resources below |
+| VMSingle | Stores metrics, 15 days, 10 Gi |
+| VMAgent | Scrapes every 30 s |
+| kube-state-metrics | Deployments, pods, restarts, PVCs, jobs |
+| node-exporter | Node CPU, memory, disk, network |
+| kubelet / cAdvisor | Per-container CPU, memory, network |
+| API server, CoreDNS | Control-plane health |
+| Grafana | VictoriaMetrics datasource + Kubernetes, node and VM dashboards preloaded |
+
+Open http://localhost:3001 > Dashboards:
+- **OneTune / Services** (made for this repo, `deploy/monitoring/extras/onetune-dashboard.json`):
+  - ready pods per service, restarts in the last 24 h, pods not Running
+  - CPU, memory, memory vs limit, CPU throttling, network in/out, all per pod
+  - Cloudflare Tunnel requests, errors and edge connections
+  - hours since the last successful Atlas backup
+- **Kubernetes / Views / Global** and **Namespaces**: whole cluster
+- **Kubernetes / Views / Pods**: drill into one pod
+- **Node Exporter Full**: host CPU, RAM, disk
+
+Lost the Grafana password:
+
+```bash
+k -n monitoring get secret grafana-admin -o go-template='{{index .data "admin-password" | base64decode}}'
+```
+
+**Choices made for k3s in a container**
+- Controller manager, scheduler, etcd and kube-proxy scrapes are off: k3s runs them inside one process on localhost and uses SQLite, not etcd.
+- node-exporter skips the host root mount, which fails when the node is a container.
+- Operator admission webhook is off: without cert-manager its cert changes every render and Argo CD would stay OutOfSync.
+- Grafana's password comes from the `grafana-admin` Secret so Argo CD doesn't rotate it.
+- Alerting (vmalert, Alertmanager) is off until you add a receiver (Telegram / Discord) in `alertmanager.config`.
+
+---
+
+## 9. MongoDB Atlas
+
+The API and the backup job read `MONGODB_URI` from the `api-secrets` Secret, which comes from `deploy/home/.env`. No data moves: the app keeps using the same Atlas database Render used.
+
+**Check the API can reach Atlas**
+
+```bash
+k -n onetune logs deploy/api | grep -i mongo
+```
+
+**Change the URI** (new user / password): edit `.env`, then
+
+```bash
+docker compose up -d
+k -n onetune rollout restart deploy/api
+```
+
+**Make a user admin:** Atlas > Browse Collections > `OneTune.users` > find your user > set `isAdmin: true`.
+
+After the app works from home: suspend the Render services. If Render had its own Atlas user, delete it.
+
+---
+
+## 10. Point the clients
+
+- **Mobile app:** same hostname, nothing to rebuild.
+- **Website / admin (Vercel):** `VITE_API_URL=https://api.onetune.shribuilds.in` (already the default).
+- **Old dev Compose stack** (repo root `docker-compose.yml`): `docker compose down` there. Its MongoDB publishes 27017 with no password.
+
+---
+
+## 11. Day-to-day
+
+Run from `deploy/home` (or use the `k` alias from the repo root).
+
+```bash
+# Start / stop the whole thing (data is kept)
+docker compose up -d
+docker compose stop
+docker compose start
+
+# Status
+k get pods -A
+k -n argocd get applications
+k top pods -n onetune
+
+# Logs
+k -n onetune logs deploy/api -f
+k -n onetune logs deploy/extractor --since=30m
+docker compose logs k3s --tail=100        # Kubernetes itself
+
+# Restart one service
+k -n onetune rollout restart deploy/extractor
+
+# Deploy now instead of waiting ~2 min
+k -n argocd annotate app onetune argocd.argoproj.io/refresh=hard --overwrite
+
+# Roll back: revert the bot's "chore(deploy): images -> ..." commit and push
+```
+
+**Change a secret** (new tunnel token, new cookies, new JWT): edit `.env` or `secrets/youtube-cookies.txt`, then
+
+```bash
+docker compose up -d                     # reruns "secrets", k3s reapplies
+k -n onetune rollout restart deploy/cloudflared deploy/extractor deploy/api
+```
+
+### Backups
+
+A job dumps Atlas nightly at 03:30 IST and keeps the last 14 inside `k3s-data`. The free Atlas tier has no backups of its own, so these matter. Copy them off the PC weekly.
+
+```bash
+# Run one now
+k -n onetune create job --from=cronjob/mongodb-backup backup-now-$(date +%s)
+
+# Copy all backups to ./mongo-backups (repo root, gitignore it or move it)
+mkdir -p mongo-backups
+docker run --rm -v onetune-home_k3s-data:/s:ro -v "$PWD/mongo-backups":/out alpine \
+  sh -c 'cp /s/storage/*mongodb-backups*/*.archive.gz /out/ && ls -lh /out'
+
+# Restore one INTO ATLAS (replaces current data there). WSL / Git Bash:
+read -rs MONGODB_URI   # paste the Atlas URI
+docker run --rm -i -e MONGODB_URI mongo:7 \
+  sh -c 'mongorestore --uri="$MONGODB_URI" --gzip --archive --drop' \
+  < mongo-backups/onetune-YYYYMMDD-HHMMSS.archive.gz
+unset MONGODB_URI
+```
+
+Test a restore once so you know it works.
+
+### Upgrades
+
+- **Kubernetes:** change the `rancher/k3s` tag in `compose.yaml` (one minor version at a time), `docker compose up -d`.
+- **Argo CD:** bump `version` in `k3s-manifests/argocd.yaml`, `docker compose up -d`.
+- **Monitoring:** bump `targetRevision` in `deploy/argocd/apps/monitoring.yaml`, push.
+- **cloudflared:** pin a release tag in `deploy/k8s/kustomization.yaml`, push.
+- Clean old images: `docker system prune -a --filter "until=168h"` (doesn't touch volumes).
+
+---
+
+## 12. Security checklist
+
+| Area | What's in place | Where |
+|---|---|---|
+| Inbound exposure | No router ports. Only `api` is public, through the tunnel | `cloudflared.yaml`, Cloudflare |
+| Cluster admin | k8s API, Argo CD and Grafana only on 127.0.0.1 | `compose.yaml` |
+| Pod-to-pod | Default deny. cloudflared -> api -> providers only; monitoring may read cloudflared metrics | `networkpolicies.yaml` |
+| Home LAN | OneTune pods can't reach 10/8, 172.16/12, 192.168/16, 169.254/16 (blocks SSRF via import URLs) | `networkpolicies.yaml` |
+| Secrets | Generated locally, never in git, encrypted at rest in k3s, Argo CD can't manage them, not in images | `make-secrets.sh`, `projects.yaml`, `.dockerignore` |
+| JWT | API refuses to start in production with a default or < 32-char secret | `server-env.ts` |
+| Containers | Non-root, no privilege escalation, no capabilities, read-only root FS, seccomp, no SA tokens, memory limits | every manifest |
+| Namespace policy | `onetune`: Pod Security baseline enforced, restricted warned | `namespace.yaml` |
+| MongoDB Atlas | TLS by default; dedicated `readWrite` user on `OneTune` only; URI only in a local Secret | Atlas, `.env` |
+| Debug routes | `NODE_ENV=production` turns off `/v1/internal/*` | `api.yaml` |
+| Brute force | Cloudflare rate limit on `/v1/auth/*` | step 5 |
+| Deploy chain | Images built in Actions, pinned by commit SHA; every change is a git commit | `build-images.yml` |
+| Data | Disk encryption, nightly dumps, weekly off-PC copy | step 3, Backups |
+
+**Known trade-offs**
+- The `k3s` container runs `privileged` (Kubernetes needs it). It is reachable only from localhost and runs only images you choose.
+- The Atlas URI and generated secrets also sit in `.env` and the `state` / `k3s-manifests` Docker volumes in plain text. Disk encryption covers this.
+- `cors()` in the API allows every origin. Low risk (bearer tokens, not cookies); restrict to the Vercel domain later.
+
+---
+
+## 13. Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `k3s` keeps restarting | cgroup / privileged issue in Docker Desktop | `docker compose logs k3s`; update Docker Desktop; make sure WSL 2 backend is on |
+| `argocd` namespace empty after 5 min | Helm install job failing (network) | `k -n kube-system get pods \| grep helm-install`, then `k -n kube-system logs <pod>` |
+| `root` app missing | Argo CD CRDs weren't ready yet; k3s retries the install | wait, or `k -n kube-system delete job helm-install-argocd-root` to retry now |
+| OneTune pods `ImagePullBackOff` | Tags still `initial`, or GHCR packages private | Run the workflow (step 4); make packages public |
+| `CreateContainerConfigError` | Secret missing (e.g. no tunnel token) | Add it to `.env`, `docker compose up -d` |
+| `CrashLoopBackOff` "permission denied" | Image needs to write somewhere as non-root | Check logs; add an `emptyDir` for that path or drop `runAsUser` for that service |
+| `secrets` exits with "MONGODB_URI is missing" | `.env` not filled | Add the Atlas URI to `deploy/home/.env`, `docker compose up -d` |
+| api logs: Atlas timeout / `ServerSelectionError` | Home IP not in Atlas Network Access | Atlas > Network Access > add your IP (or `0.0.0.0/0`) |
+| api logs: `bad auth` | Wrong user/password, or special characters not URL-encoded | Fix `MONGODB_URI` in `.env`, `docker compose up -d`, restart api |
+| Tunnel down / 1033 | Wrong token, or UDP 7844 (QUIC) blocked | `k -n onetune logs deploy/cloudflared`; add `- --protocol` `- http2` before `run` in `cloudflared.yaml` |
+| 502 from Cloudflare | api not Ready, or hostname URL typo | URL must be `api.onetune.svc.cluster.local:3000` |
+| localhost:8080 / 3001 not loading | `ui` waiting for services | `docker compose logs ui`; it retries every 5 s |
+| `vmks` OutOfSync on CRDs | First sync raced the operator | Click **Sync** once more in Argo CD |
+| Grafana dashboards empty | VMAgent not scraping yet, or dashboard job failed | `k -n monitoring get pods,jobs`; delete a failed job and let Argo recreate it |
+| node-exporter crashing | Mount not allowed | Confirm `hostRootFsMount.enabled: false` and `monitoring` labeled `enforce=privileged` |
+| YouTube "sign in to confirm" | Cookies expired | Replace `secrets/youtube-cookies.txt`, see "Change a secret" |

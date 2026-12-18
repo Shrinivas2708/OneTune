@@ -1,0 +1,118 @@
+# Values for victoria-metrics-k8s-stack 0.100.2 on a single-node k3s cluster running in Docker (deploy/home).
+# Defaults: https://github.com/VictoriaMetrics/helm-charts/blob/master/charts/victoria-metrics-k8s-stack/values.yaml
+
+# Argo CD sets the release name; keep VMServiceScrapes pointing at the right Services.
+argocdReleaseOverride: vmks
+fullnameOverride: vmks
+
+victoria-metrics-operator:
+  # The validating webhook needs a TLS cert. Without cert-manager the chart
+  # regenerates it on every render, so Argo CD would show the app OutOfSync
+  # forever. Validation is optional, so turn it off.
+  admissionWebhooks:
+    enabled: false
+
+# ── Storage: one VictoriaMetrics single-node instance ─────────────────────────
+vmsingle:
+  enabled: true
+  spec:
+    retentionPeriod: "15d"
+    storage:
+      storageClassName: local-path
+      accessModes: ["ReadWriteOnce"]
+      resources:
+        requests:
+          storage: 10Gi
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+
+# ── Scraper ───────────────────────────────────────────────────────────────────
+vmagent:
+  enabled: true
+  spec:
+    scrapeInterval: 30s
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+
+# Alerts: off for now (no receiver configured). Turn both on and add a
+# Telegram/Discord receiver in alertmanager.config when you want notifications.
+vmalert:
+  enabled: false
+alertmanager:
+  enabled: false
+
+# ── Grafana ───────────────────────────────────────────────────────────────────
+grafana:
+  enabled: true
+  # Admin login comes from a Secret you create by hand (deploy/home/init/make-secrets.sh does it).
+  # Without this, Argo CD would generate a new random password on every sync.
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  persistence:
+    enabled: true
+    storageClassName: local-path
+    size: 1Gi
+  # Not exposed: open it with `kubectl -n monitoring port-forward svc/vmks-grafana 3001:80`
+  ingress:
+    enabled: false
+  grafana.ini:
+    analytics:
+      check_for_updates: false
+      reporting_enabled: false
+    auth.anonymous:
+      enabled: false
+    users:
+      allow_sign_up: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+# Kubernetes, node, and VictoriaMetrics dashboards (synced into Grafana by a job).
+defaultDashboards:
+  enabled: true
+
+# ── What gets scraped ─────────────────────────────────────────────────────────
+kube-state-metrics:
+  enabled: true
+
+prometheus-node-exporter:
+  enabled: true
+  # The k3s node is a Docker container: "/" there isn't a shared mount, so mounting
+  # the host root with HostToContainer propagation fails. Skip it.
+  hostRootFsMount:
+    enabled: false
+
+kubelet:
+  enabled: true # includes cAdvisor (per-container CPU / memory / network)
+
+kubeApiServer:
+  enabled: true
+
+coreDns:
+  enabled: true
+
+# k3s runs the controller manager and scheduler inside the k3s process (bound to
+# 127.0.0.1) and uses SQLite, not etcd, so there is nothing to scrape here.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeDns:
+  enabled: false

@@ -1,0 +1,252 @@
+# Provider microservices. Only reachable from the api pods (see networkpolicies.yaml).
+# Images are built by .github/workflows/build-images.yml and pinned in kustomization.yaml.
+
+# ─── extractor (Python + yt-dlp) ──────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: extractor
+  namespace: onetune
+spec:
+  selector:
+    app.kubernetes.io/name: extractor
+  ports:
+    - name: http
+      port: 8001
+      targetPort: 8001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: extractor
+  namespace: onetune
+  labels:
+    app.kubernetes.io/name: extractor
+    app.kubernetes.io/part-of: onetune
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: extractor
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: extractor
+        app.kubernetes.io/part-of: onetune
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: extractor
+          image: ghcr.io/shrinivas2708/onetune-extractor
+          ports:
+            - name: http
+              containerPort: 8001
+          env:
+            - name: PORT
+              value: "8001"
+            - name: HOME
+              value: /tmp
+            - name: XDG_CACHE_HOME
+              value: /tmp/.cache
+            # Cookies arrive base64-encoded from the Secret and are written to /tmp.
+            - name: YTDLP_COOKIE_FILE
+              value: /tmp/youtube-cookies.txt
+          envFrom:
+            - secretRef:
+                name: extractor-secrets
+                optional: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              memory: 1Gi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi
+---
+# ─── spotify (Python + SpotifyScraper) ────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: spotify
+  namespace: onetune
+spec:
+  selector:
+    app.kubernetes.io/name: spotify
+  ports:
+    - name: http
+      port: 8003
+      targetPort: 8003
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spotify
+  namespace: onetune
+  labels:
+    app.kubernetes.io/name: spotify
+    app.kubernetes.io/part-of: onetune
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: spotify
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: spotify
+        app.kubernetes.io/part-of: onetune
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: spotify
+          image: ghcr.io/shrinivas2708/onetune-spotify
+          ports:
+            - name: http
+              containerPort: 8003
+          env:
+            - name: PORT
+              value: "8003"
+            - name: HOME
+              value: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+# ─── jiosaavn (upstream jiosaavn-api on Bun) ──────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: jiosaavn
+  namespace: onetune
+spec:
+  selector:
+    app.kubernetes.io/name: jiosaavn
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jiosaavn
+  namespace: onetune
+  labels:
+    app.kubernetes.io/name: jiosaavn
+    app.kubernetes.io/part-of: onetune
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: jiosaavn
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: jiosaavn
+        app.kubernetes.io/part-of: onetune
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000 # "bun" user in oven/bun images
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: jiosaavn
+          image: ghcr.io/shrinivas2708/onetune-jiosaavn
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: HOME
+              value: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 384Mi
+          # TCP probes: the HTTP search endpoint calls JioSaavn upstream, which would
+          # make the pod restart whenever JioSaavn itself is slow.
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi

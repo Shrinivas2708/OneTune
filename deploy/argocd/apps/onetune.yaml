@@ -1,0 +1,31 @@
+# Argo CD watches deploy/k8s on main and keeps the cluster equal to it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: onetune
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: onetune
+  source:
+    repoURL: https://github.com/Shrinivas2708/OneTune.git
+    targetRevision: main
+    path: deploy/k8s
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: onetune
+  syncPolicy:
+    automated:
+      prune: true # delete things removed from git
+      selfHeal: true # undo manual kubectl edits
+    syncOptions:
+      - PruneLast=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

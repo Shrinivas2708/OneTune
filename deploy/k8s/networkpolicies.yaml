@@ -1,0 +1,120 @@
+# Zero-trust networking inside the namespace (enforced by k3s's built-in
+# network policy controller).
+#
+#   internet --(tunnel)--> cloudflared --> api --> extractor / jiosaavn / spotify
+#                               ^           \--> MongoDB Atlas (internet)
+#                  monitoring --+ (metrics on :2000)
+#
+# Egress to the internet is allowed (Atlas, YouTube, JioSaavn, Spotify),
+# but private/LAN ranges are blocked so a crafted import URL can't reach your
+# router, NAS, or other machines on your home network.
+
+# 1. Deny all inbound traffic to every pod unless a rule below allows it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: onetune
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+# 2. Egress for every pod: DNS, same-namespace pods, public internet only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-dns-namespace-internet
+  namespace: onetune
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector: {}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+---
+# 3. api <- cloudflared only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-from-cloudflared
+  namespace: onetune
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudflared
+      ports:
+        - protocol: TCP
+          port: 3000
+---
+# 4. providers <- api only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: providers-from-api
+  namespace: onetune
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: ["extractor", "jiosaavn", "spotify"]
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: api
+      ports:
+        - protocol: TCP
+          port: 8001
+        - protocol: TCP
+          port: 3000
+        - protocol: TCP
+          port: 8003
+---
+# 5. cloudflared metrics <- VMAgent in the monitoring namespace only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudflared-metrics-from-monitoring
+  namespace: onetune
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cloudflared
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 2000

@@ -1,0 +1,67 @@
+# Cloudflare Tunnel connector. Opens an OUTBOUND connection to Cloudflare, so no
+# router port-forwarding and no inbound firewall rules are needed.
+# The tunnel token lives in the "cloudflared-token" Secret (written by deploy/home/init/make-secrets.sh from .env).
+# Public hostname routing (api.onetune.shribuilds.in -> http://api.onetune.svc.cluster.local:3000)
+# is configured in the Cloudflare Zero Trust dashboard.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudflared
+  namespace: onetune
+  labels:
+    app.kubernetes.io/name: cloudflared
+    app.kubernetes.io/part-of: onetune
+spec:
+  replicas: 2 # two connectors = no downtime while one restarts
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cloudflared
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cloudflared
+        app.kubernetes.io/part-of: onetune
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared
+          args:
+            - tunnel
+            - --no-autoupdate
+            - --metrics
+            - 0.0.0.0:2000
+            - run
+          ports:
+            - name: metrics
+              containerPort: 2000
+          env:
+            - name: TUNNEL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: cloudflared-token
+                  key: TUNNEL_TOKEN
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          livenessProbe:
+            httpGet:
+              path: /ready
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3

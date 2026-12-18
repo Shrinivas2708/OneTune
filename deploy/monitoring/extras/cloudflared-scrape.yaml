@@ -1,0 +1,19 @@
+# Scrape Cloudflare Tunnel metrics (requests, errors, edge connections) from the
+# cloudflared pods in the onetune namespace. The matching NetworkPolicy in
+# deploy/k8s/networkpolicies.yaml lets the monitoring namespace reach port 2000.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata:
+  name: cloudflared
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames:
+      - onetune
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cloudflared
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

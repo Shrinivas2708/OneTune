@@ -1,0 +1,18 @@
+# Keep secrets and local junk out of every image build context.
+.git
+**/node_modules
+**/.env
+**/.env.*
+!**/.env.example
+secrets
+**/*.apk
+**/*.aab
+**/*.keystore
+**/*.jks
+apps/mobile/android
+apps/mobile/ios
+website/dist
+website/public/downloads
+gradle-help.log
+**/__pycache__
+**/.turbo

@@ -1,0 +1,31 @@
+# Applied automatically by k3s on start. Creates the Argo CD "root" app
+# (app of apps), which deploys everything under deploy/argocd/apps.
+# Until the Argo CD CRDs exist, this install fails and k3s retries it.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: argocd-root
+  namespace: kube-system
+spec:
+  repo: https://argoproj.github.io/argo-helm
+  chart: argocd-apps
+  version: 2.0.10
+  targetNamespace: argocd
+  valuesContent: |-
+    applications:
+      root:
+        namespace: argocd
+        finalizers:
+          - resources-finalizer.argocd.argoproj.io
+        project: default
+        source:
+          repoURL: https://github.com/Shrinivas2708/OneTune.git
+          targetRevision: main
+          path: deploy/argocd/apps
+        destination:
+          server: https://kubernetes.default.svc
+          namespace: argocd
+        syncPolicy:
+          automated:
+            prune: true
+            selfHeal: true

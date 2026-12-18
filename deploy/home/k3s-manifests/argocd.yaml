@@ -1,0 +1,22 @@
+# Applied automatically by k3s on start (auto-deploy folder).
+# k3s's built-in Helm controller installs Argo CD from the official chart.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: argocd
+  namespace: kube-system
+spec:
+  repo: https://argoproj.github.io/argo-helm
+  chart: argo-cd
+  version: 10.20.12 # Argo CD v3.6.6
+  targetNamespace: argocd
+  createNamespace: true
+  valuesContent: |-
+    # Release "argocd" + chart "argo-cd" would give "argocd-argo-cd-server";
+    # keep the standard names (argocd-server, argocd-initial-admin-secret, ...).
+    fullnameOverride: argocd
+    # Single-user home setup: no SSO (Dex) and no notification controller.
+    dex:
+      enabled: false
+    notifications:
+      enabled: false
