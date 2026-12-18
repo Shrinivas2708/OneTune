@@ -4,25 +4,29 @@ kind: Kustomization
 namespace: onetune
 
 resources:
-  - namespace.yaml
-  - providers.yaml
-  - api.yaml
-  - cloudflared.yaml
-  - networkpolicies.yaml
-  - mongodb-backup.yaml
+- namespace.yaml
+- providers.yaml
+- api.yaml
+- cloudflared.yaml
+- networkpolicies.yaml
+- mongodb-backup.yaml
 
 # Tags below are rewritten automatically by .github/workflows/build-images.yml
 # (one commit per build). Argo CD notices the commit and rolls out the new pods.
-images:
-  - name: ghcr.io/shrinivas2708/onetune-api
-    newTag: initial
-  - name: ghcr.io/shrinivas2708/onetune-extractor
-    newTag: initial
-  - name: ghcr.io/shrinivas2708/onetune-spotify
-    newTag: initial
-  - name: ghcr.io/shrinivas2708/onetune-jiosaavn
-    newTag: initial
   # Pin to a specific release from https://github.com/cloudflare/cloudflared/releases
   # (e.g. 2025.x.y) once it is running, instead of tracking latest.
-  - name: cloudflare/cloudflared
-    newTag: latest
+images:
+- name: cloudflare/cloudflared
+  newTag: latest
+- name: ghcr.io/shrinivas2708/onetune-api
+  newName: ghcr.io/shrinivas2708/onetune-api
+  newTag: 597f91d96faf90b31f93d28cb828d34a1d5702b9
+- name: ghcr.io/shrinivas2708/onetune-extractor
+  newName: ghcr.io/shrinivas2708/onetune-extractor
+  newTag: 597f91d96faf90b31f93d28cb828d34a1d5702b9
+- name: ghcr.io/shrinivas2708/onetune-jiosaavn
+  newName: ghcr.io/shrinivas2708/onetune-jiosaavn
+  newTag: 597f91d96faf90b31f93d28cb828d34a1d5702b9
+- name: ghcr.io/shrinivas2708/onetune-spotify
+  newName: ghcr.io/shrinivas2708/onetune-spotify
+  newTag: 597f91d96faf90b31f93d28cb828d34a1d5702b9
