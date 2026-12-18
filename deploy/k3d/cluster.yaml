@@ -40,4 +40,4 @@ options:
     switchCurrentContext: true
   runtime:
     # Keep the cluster within budget on a dev PC.
-    serversMemory: "6g"
+    serversMemory: "8g"

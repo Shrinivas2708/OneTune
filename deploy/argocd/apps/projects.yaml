@@ -1,0 +1,55 @@
+# Argo CD projects. Applied first (sync-wave -1) by the root app.
+
+# onetune: the app itself. Only your repo, only the "onetune" namespace,
+# no Secrets or RBAC, and the only cluster-scoped object is its Namespace.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: onetune
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  description: OneTune self-hosted backend
+  sourceRepos:
+    - https://github.com/Shrinivas2708/OneTune.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: onetune
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceBlacklist:
+    # Secrets are created by hand; never let git manage or overwrite them.
+    - group: ""
+      kind: Secret
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+---
+# platform: cluster add-ons (monitoring). Needs CRDs, ClusterRoles and
+# webhooks, so it gets cluster-scoped access, but only from the pinned
+# VictoriaMetrics Helm repo plus your repo (for values), and only into
+# the "monitoring" namespace.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  description: Cluster add-ons (VictoriaMetrics + Grafana)
+  sourceRepos:
+    - https://victoriametrics.github.io/helm-charts/
+    - https://github.com/Shrinivas2708/OneTune.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
+    # kube-state-metrics / node-exporter / control-plane scrape Services
+    - server: https://kubernetes.default.svc
+      namespace: kube-system
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"

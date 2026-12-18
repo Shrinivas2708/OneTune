@@ -1,0 +1,24 @@
+# App of apps. The only thing you apply by hand:
+#   kubectl apply -f deploy/argocd/root.yaml
+# Argo CD then creates everything in deploy/argocd/apps (projects first,
+# then the onetune app and the vmks monitoring app) and keeps it in sync.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Shrinivas2708/OneTune.git
+    targetRevision: main
+    path: deploy/argocd/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

@@ -18,7 +18,8 @@ Run the whole OneTune backend on your Windows PC instead of Render. Kubernetes r
  ┌────────┴──────────── Your PC: Docker Desktop -> k3d cluster "onetune" ─────────────┐
  │  ns onetune:  cloudflared x2 -> api -> extractor / jiosaavn / spotify             │
  │                                  \-> mongodb (StatefulSet) <- nightly backup job  │
- │  ns argocd:   Argo CD  -- pulls --> github.com/Shrinivas2708/OneTune (deploy/k8s)│
+ │  ns argocd:   Argo CD  -- pulls --> github.com/Shrinivas2708/OneTune (deploy/)   │
+ │  ns monitoring: VMAgent -> VMSingle <- Grafana; kube-state-metrics, node-exporter │
  └────────────────────────────────────────────────────────────────────────────────────┘
           ^
           | images
@@ -102,7 +103,7 @@ docker version && kubectl version --client && k3d version
 3. When it finishes, the bot commits real image tags into `deploy/k8s/kustomization.yaml`. Until then tags say `initial` and pods can't start.
 4. GHCR packages start **private**. Pick one:
    - **Public (simplest, repo is already public):** GitHub > your profile > Packages > each `onetune-*` > Package settings > Change visibility > Public. Images contain no secrets (`.dockerignore` keeps `.env` and `secrets/` out).
-   - **Private:** create a classic PAT with only `read:packages`, then after step 7:
+   - **Private:** create a classic PAT with only `read:packages`, then after step 6:
 
      ```bash
      read -rs GHCR_PAT
@@ -115,92 +116,54 @@ docker version && kubectl version --client && k3d version
 
 ---
 
-## 6. Create the cluster
+## 6. Bootstrap the cluster (one command)
+
+Get the tunnel token first (section 9, "Create the tunnel", steps 1-4) so the script can store it. You can also skip it and rerun later.
 
 ```bash
-k3d cluster create --config deploy/k3d/cluster.yaml
-kubectl get nodes                      # 1 node, Ready
-
-# Make sure the cluster comes back after a reboot
-docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' k3d-onetune-server-0
-# if it prints "no":
-docker update --restart unless-stopped k3d-onetune-server-0
+./deploy/scripts/bootstrap.sh
 ```
 
-What the config does:
+It is safe to rerun; finished steps are skipped. What it does:
+
+| Step | Details |
+|---|---|
+| Cluster | `k3d cluster create --config deploy/k3d/cluster.yaml`, sets containers to restart after reboot |
+| Namespaces | `onetune` (Pod Security baseline), `monitoring` (privileged, needed by node-exporter) |
+| Secrets | `mongodb-secrets`, `api-secrets` (asks for a Render `JWT_SECRET` to reuse, or generates one), `extractor-secrets` (from `secrets/youtube-cookies.txt` if present), `cloudflared-token` (paste or skip), `grafana-admin` |
+| Argo CD | Installs the `stable` release, waits for it |
+| Apps | Applies `deploy/argocd/root.yaml`, waits until every app is Synced/Healthy |
+| Output | Prints generated passwords **once**: save them in your password manager |
+
+Typed values use `read -s`, so nothing lands in shell history.
+
+**Important:** if the `onetune-storage` volume already exists (you rebuilt the cluster), the script asks for the **original** Mongo password instead of generating a new one.
+
+What the cluster config does:
 - Kubernetes API listens on **127.0.0.1:6445 only** (not on your LAN)
 - Secrets are **encrypted at rest** in the k3s datastore
 - Traefik and the service load balancer are disabled (nothing is exposed on the host)
 - Volumes live in the Docker volume `onetune-storage`, which **survives `k3d cluster delete`**
 
----
+## 7. How Argo CD is laid out (app of apps)
 
-## 7. Create secrets (never in git)
-
-Values are generated or typed with `read -rs`, so they don't land in shell history.
-
-```bash
-kubectl create namespace onetune
-
-# MongoDB root user. SAVE THIS PASSWORD IN YOUR PASSWORD MANAGER:
-# if you ever recreate the cluster, the existing data volume needs the same one.
-MONGO_PASS=$(openssl rand -hex 24)
-echo "$MONGO_PASS"   # copy to password manager, then clear the terminal
-
-kubectl -n onetune create secret generic mongodb-secrets \
-  --from-literal=MONGO_INITDB_ROOT_USERNAME=onetune \
-  --from-literal=MONGO_INITDB_ROOT_PASSWORD="$MONGO_PASS"
-
-# API: JWT secret (>= 32 chars, enforced at startup in production) + Mongo URI
-kubectl -n onetune create secret generic api-secrets \
-  --from-literal=JWT_SECRET="$(openssl rand -base64 48)" \
-  --from-literal=MONGODB_URI="mongodb://onetune:${MONGO_PASS}@mongodb:27017/OneTune?authSource=admin"
-
-unset MONGO_PASS
-
-# Optional: YouTube cookies for yt-dlp (Netscape cookies.txt)
-kubectl -n onetune create secret generic extractor-secrets \
-  --from-literal=YTDLP_COOKIES_BASE64="$(base64 -w0 secrets/youtube-cookies.txt)"
+```
+deploy/argocd/root.yaml            <- the only thing applied by hand
+deploy/argocd/apps/
+  projects.yaml    (wave -1)  AppProjects "onetune" and "platform"
+  monitoring.yaml  (wave 0)   App "vmks": victoria-metrics-k8s-stack 0.100.2 + deploy/monitoring/values.yaml
+  onetune.yaml     (wave 1)   App "onetune": deploy/k8s
 ```
 
-Tip: reuse the `JWT_SECRET` from Render instead of a new one if you want existing logins to keep working after the move.
+- `onetune` project: only your repo, only the `onetune` namespace, no Secrets or RBAC.
+- `platform` project: only the VictoriaMetrics Helm repo (+ your repo for values), only `monitoring` / `kube-system`. It may create cluster-wide objects (CRDs, ClusterRoles) because the monitoring operator needs them.
+- To add something new, drop another Application into `deploy/argocd/apps/` and push.
 
-The tunnel token secret is created in step 9.
-
----
-
-## 8. Install Argo CD and connect the repo
-
-```bash
-kubectl create namespace argocd
-kubectl apply -n argocd --server-side --force-conflicts \
-  -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
-kubectl -n argocd rollout status deploy/argocd-server
-
-# First-login password
-kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
-
-# UI (localhost only, never exposed)
-kubectl -n argocd port-forward svc/argocd-server 8080:443
-# open https://localhost:8080  user: admin
-```
-
-In the UI: **User Info > Update password**, save it to your password manager, then:
+**After first login:** Argo CD UI > User Info > Update password, then:
 
 ```bash
 kubectl -n argocd delete secret argocd-initial-admin-secret
 ```
-
-Register the project and the app:
-
-```bash
-kubectl apply -f deploy/argocd/project.yaml
-kubectl apply -f deploy/argocd/application.yaml
-kubectl -n argocd get app onetune -w      # wait for Synced / Healthy (cloudflared stays unhealthy until step 9)
-kubectl -n onetune get pods
-```
-
-The `onetune` project limits Argo CD to your repo and the `onetune` namespace, and blocks it from touching Secrets or RBAC.
 
 **If the repo becomes private later:** add a read-only deploy key on GitHub and register it:
 
@@ -211,10 +174,59 @@ kubectl -n argocd create secret generic onetune-repo \
   --from-literal=url=git@github.com:Shrinivas2708/OneTune.git \
   --from-file=sshPrivateKey=$HOME/.ssh/onetune_argocd
 kubectl -n argocd label secret onetune-repo argocd.argoproj.io/secret-type=repository
-# then change repoURL in project.yaml and application.yaml to the git@ form
+# then change every github.com repoURL under deploy/argocd/ to the git@ form
 ```
 
----
+## 8. Monitoring: VictoriaMetrics + Grafana
+
+Installed by the `vmks` app ([victoria-metrics-k8s-stack](https://docs.victoriametrics.com/helm/victoria-metrics-k8s-stack/)). Values: `deploy/monitoring/values.yaml`.
+
+| Component | Role |
+|---|---|
+| VM operator | Manages the VM custom resources below |
+| VMSingle | Stores metrics, 15 days, 10 Gi volume |
+| VMAgent | Scrapes every 30 s |
+| kube-state-metrics | Deployments, pods, restarts, PVCs, jobs |
+| node-exporter | CPU, memory, disk, network of the node (your WSL VM) |
+| kubelet / cAdvisor | Per-container CPU, memory, network, throttling |
+| API server, CoreDNS | Control-plane health |
+| Grafana | VictoriaMetrics datasource + Kubernetes, node and VM dashboards preloaded |
+
+**Open Grafana**
+
+```bash
+./deploy/scripts/ui.sh        # Argo CD on :8080, Grafana on :3001
+# or just Grafana:
+kubectl -n monitoring port-forward svc/vmks-grafana 3001:80
+```
+
+Go to http://localhost:3001 > Dashboards. Useful ones:
+- **Kubernetes / Views / Global** and **Namespaces**: whole-cluster usage
+- **Kubernetes / Views / Pods**: pick namespace `onetune` to see api, extractor, mongodb usage
+- **Node Exporter Full**: host CPU, RAM, disk
+
+Lost the Grafana password:
+
+```bash
+kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo
+```
+
+**Choices made for k3d / k3s** (see comments in `values.yaml`)
+- Controller manager, scheduler, etcd, kube-proxy scrapes are off: k3s runs them inside one process bound to localhost, and k3d uses SQLite instead of etcd.
+- node-exporter skips the host root mount: it fails inside k3d's Docker-based node.
+- Operator admission webhook is off: without cert-manager its certificate changes on every render and Argo CD would stay OutOfSync.
+- Grafana password comes from the `grafana-admin` Secret, so Argo CD doesn't rotate it on each sync.
+- Alerting (vmalert, Alertmanager) is off until you add a receiver. To enable: set both to `enabled: true` and add `alertmanager.config` with a Telegram or Discord receiver.
+
+**Quick checks**
+
+```bash
+kubectl -n monitoring get pods
+kubectl -n monitoring get vmsingle,vmagent
+# targets VMAgent is scraping:
+kubectl -n monitoring get svc | grep vmagent                     # note the service name
+kubectl -n monitoring port-forward svc/<vmagent-service> 8429:8429   # then open http://localhost:8429/targets
+```
 
 ## 9. Cloudflare Tunnel (the public URL)
 
@@ -346,14 +358,15 @@ Data survives in the `onetune-storage` volume.
 ```bash
 k3d cluster delete onetune
 k3d cluster create --config deploy/k3d/cluster.yaml
-# redo steps 7 (same MONGO_PASS from your password manager!), 8, and the token part of 9
+./deploy/scripts/bootstrap.sh   # asks for the ORIGINAL Mongo password because the volume exists
 ```
 
 ### Upgrades (monthly)
 
 - Docker Desktop: update from its menu.
 - k3s: rerun the k3d install script from step 4, then follow "Rebuild the cluster from scratch" (a newer k3d ships a newer k3s).
-- Argo CD: rerun the `kubectl apply ... install.yaml` line from step 8.
+- Argo CD: rerun `./deploy/scripts/bootstrap.sh` (it reapplies the latest stable install).
+- Monitoring: bump `targetRevision` in `deploy/argocd/apps/monitoring.yaml` (check the chart changelog first) and push.
 - cloudflared: pin a newer release tag in `deploy/k8s/kustomization.yaml` and push.
 - Clean up old images: `docker system prune -a --filter "until=168h"`.
 
@@ -364,10 +377,10 @@ k3d cluster create --config deploy/k3d/cluster.yaml
 | Area | What's in place | Where |
 |---|---|---|
 | Inbound exposure | No router ports. Only `api` is public, through the tunnel | `cloudflared.yaml`, Cloudflare dashboard |
-| Cluster admin | k8s API on 127.0.0.1; Argo CD UI only via `port-forward` | `k3d/cluster.yaml` |
+| Cluster admin | k8s API on 127.0.0.1; Argo CD and Grafana only via `port-forward` | `k3d/cluster.yaml` |
 | Pod-to-pod traffic | Default deny. cloudflared -> api -> providers/mongo only | `networkpolicies.yaml` |
 | Home LAN | Pods can't reach 10/8, 172.16/12, 192.168/16, 169.254/16 (blocks SSRF via import URLs) | `networkpolicies.yaml` |
-| Secrets | Created by hand, encrypted at rest, Argo CD can't read/manage them, not in images | step 7, `project.yaml`, `.dockerignore` |
+| Secrets | Created by bootstrap script, encrypted at rest, Argo CD can't read/manage them, not in images | `bootstrap.sh`, `apps/projects.yaml`, `.dockerignore` |
 | JWT | API refuses to start in production with a default or < 32-char secret | `packages/config/src/server-env.ts` |
 | Containers | Non-root, no privilege escalation, all capabilities dropped, read-only root FS, seccomp, no SA tokens, memory limits | every manifest |
 | Namespace policy | Pod Security `baseline` enforced, `restricted` warned | `namespace.yaml` |
@@ -396,3 +409,6 @@ k3d cluster create --config deploy/k3d/cluster.yaml
 | 502 from Cloudflare | api pod not Ready, or hostname service URL typo | `kubectl -n onetune get pods`; URL must be `api.onetune.svc.cluster.local:3000` |
 | YouTube "sign in to confirm" | Cookies expired | Refresh cookies (Day-to-day section) |
 | Argo app `OutOfSync` forever | Someone edited live objects; selfHeal reverts them | Change git, not the cluster |
+| `vmks` app stuck OutOfSync / sync error on CRDs | Client-side apply of big CRDs | `ServerSideApply=true` is set; hit **Sync** once more in the UI, the first sync can race the operator |
+| Grafana dashboards empty | VMAgent not scraping yet, or dashboards job failed | Check VMAgent `/targets`; `kubectl -n monitoring get jobs`; delete the failed job and let Argo recreate it |
+| node-exporter `CrashLoopBackOff` | Mount not allowed in k3d | Confirm `hostRootFsMount.enabled: false` and the `monitoring` namespace label `pod-security.kubernetes.io/enforce=privileged` |
