@@ -1,8 +1,11 @@
 # Cloudflare Tunnel connector. Opens an OUTBOUND connection to Cloudflare, so no
 # router port-forwarding and no inbound firewall rules are needed.
-# The tunnel token lives in the "cloudflared-token" Secret (written by deploy/home/init/make-secrets.sh from .env).
-# Public hostname routing (onetune-api.shribuilds.in -> http://api.onetune.svc.cluster.local:3000)
-# is configured in the Cloudflare Zero Trust dashboard.
+#
+# Locally-managed tunnel (created with the cloudflared CLI, no Zero Trust
+# dashboard needed). Credentials come from the "cloudflared-credentials" Secret,
+# written by deploy/home/init/make-secrets.sh from deploy/home/cloudflared/*.json.
+# DNS (onetune-api.shribuilds.in -> <tunnel-id>.cfargotunnel.com) is created by
+# `cloudflared tunnel route dns`. Every request on the tunnel goes to the api Service.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -27,6 +30,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -38,15 +42,20 @@ spec:
             - --metrics
             - 0.0.0.0:2000
             - run
+            - --credentials-file
+            - /etc/cloudflared/credentials.json
+            - --url
+            - http://api.onetune.svc.cluster.local:3000
+            - $(TUNNEL_ID)
           ports:
             - name: metrics
               containerPort: 2000
           env:
-            - name: TUNNEL_TOKEN
+            - name: TUNNEL_ID
               valueFrom:
                 secretKeyRef:
-                  name: cloudflared-token
-                  key: TUNNEL_TOKEN
+                  name: cloudflared-credentials
+                  key: TUNNEL_ID
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -65,3 +74,15 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 10
             failureThreshold: 3
+          volumeMounts:
+            - name: credentials
+              mountPath: /etc/cloudflared
+              readOnly: true
+      volumes:
+        - name: credentials
+          secret:
+            secretName: cloudflared-credentials
+            defaultMode: 0440
+            items:
+              - key: credentials.json
+                path: credentials.json

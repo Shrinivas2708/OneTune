@@ -1,7 +1,7 @@
 # OneTune home cluster: the only thing you start by hand.
 #
 #   cd deploy/home
-#   cp .env.example .env      # paste your tunnel token (optional at first)
+#   cp .env.example .env      # add your MongoDB Atlas URI
 #   docker compose up -d
 #
 # What happens:
@@ -30,6 +30,7 @@ services:
       - ./init/make-secrets.sh:/make-secrets.sh:ro
       - ./k3s-manifests:/static:ro
       - ../../secrets:/cookies:ro
+      - ./cloudflared:/cloudflared:ro
       - k3s-manifests:/out
       - state:/state
     command: ["/bin/sh", "/make-secrets.sh"]
