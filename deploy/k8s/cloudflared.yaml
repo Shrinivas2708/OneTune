@@ -1,6 +1,6 @@
 # Cloudflare Tunnel connector. Opens an OUTBOUND connection to Cloudflare, so no
 # router port-forwarding and no inbound firewall rules are needed.
-# The tunnel token lives in the "cloudflared-token" Secret (created by hand).
+# The tunnel token lives in the "cloudflared-token" Secret (written by deploy/home/init/make-secrets.sh from .env).
 # Public hostname routing (api.onetune.shribuilds.in -> http://api.onetune.svc.cluster.local:3000)
 # is configured in the Cloudflare Zero Trust dashboard.
 apiVersion: apps/v1

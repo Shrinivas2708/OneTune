@@ -1,4 +1,4 @@
-# Values for victoria-metrics-k8s-stack 0.100.2 on a single-node k3d (k3s) cluster.
+# Values for victoria-metrics-k8s-stack 0.100.2 on a single-node k3s cluster running in Docker (deploy/home).
 # Defaults: https://github.com/VictoriaMetrics/helm-charts/blob/master/charts/victoria-metrics-k8s-stack/values.yaml
 
 # Argo CD sets the release name; keep VMServiceScrapes pointing at the right Services.
@@ -52,7 +52,7 @@ alertmanager:
 # ── Grafana ───────────────────────────────────────────────────────────────────
 grafana:
   enabled: true
-  # Admin login comes from a Secret you create by hand (bootstrap.sh does it).
+  # Admin login comes from a Secret you create by hand (deploy/home/init/make-secrets.sh does it).
   # Without this, Argo CD would generate a new random password on every sync.
   admin:
     existingSecret: grafana-admin
@@ -90,7 +90,7 @@ kube-state-metrics:
 
 prometheus-node-exporter:
   enabled: true
-  # k3d nodes are Docker containers: "/" there isn't a shared mount, so mounting
+  # The k3s node is a Docker container: "/" there isn't a shared mount, so mounting
   # the host root with HostToContainer propagation fails. Skip it.
   hostRootFsMount:
     enabled: false
@@ -105,7 +105,7 @@ coreDns:
   enabled: true
 
 # k3s runs the controller manager and scheduler inside the k3s process (bound to
-# 127.0.0.1) and k3d uses SQLite, not etcd, so there is nothing to scrape here.
+# 127.0.0.1) and uses SQLite, not etcd, so there is nothing to scrape here.
 kubeControllerManager:
   enabled: false
 kubeScheduler:

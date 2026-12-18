@@ -20,7 +20,7 @@ spec:
     - group: ""
       kind: Namespace
   namespaceResourceBlacklist:
-    # Secrets are created by hand; never let git manage or overwrite them.
+    # Secrets come from deploy/home (make-secrets.sh); never let git manage them.
     - group: ""
       kind: Secret
     - group: rbac.authorization.k8s.io
