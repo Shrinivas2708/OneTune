@@ -10,7 +10,6 @@ cp /static/*.yaml /out/
 
 # Values from deploy/home/.env
 MONGODB_URI="${MONGODB_URI:-}"
-TUNNEL_TOKEN="${TUNNEL_TOKEN:-}"
 
 case "$MONGODB_URI" in
   mongodb://* | mongodb+srv://*) ;;
@@ -85,21 +84,39 @@ stringData:
   admin-password: "${GRAFANA_PASS}"
 EOF
 
-if [ -n "$TUNNEL_TOKEN" ]; then
+# Cloudflare Tunnel credentials: the <tunnel-id>.json file created by
+# `cloudflared tunnel create` in deploy/home/cloudflared/ (see deploy/README.md).
+CRED_FILE=""
+for f in /cloudflared/*.json; do
+  [ -f "$f" ] || continue
+  if [ -n "$CRED_FILE" ]; then
+    echo "secrets: more than one tunnel credentials file in deploy/home/cloudflared/, keep only one" >&2
+    exit 1
+  fi
+  CRED_FILE="$f"
+done
+
+if [ -n "$CRED_FILE" ]; then
+  TUNNEL_ID=$(sed -n 's/.*"TunnelID" *: *"\([0-9a-fA-F-]*\)".*/\1/p' "$CRED_FILE")
+  if [ -z "$TUNNEL_ID" ]; then
+    echo "secrets: $(basename "$CRED_FILE") has no TunnelID; is it a cloudflared credentials file?" >&2
+    exit 1
+  fi
   cat >>"$OUT" <<EOF
 ---
 apiVersion: v1
 kind: Secret
 metadata:
-  name: cloudflared-token
+  name: cloudflared-credentials
   namespace: onetune
 type: Opaque
-stringData:
-  TUNNEL_TOKEN: "${TUNNEL_TOKEN}"
+data:
+  TUNNEL_ID: "$(printf '%s' "$TUNNEL_ID" | base64 -w0)"
+  credentials.json: "$(base64 -w0 "$CRED_FILE")"
 EOF
-  echo "secrets: tunnel token included"
+  echo "secrets: tunnel credentials included (tunnel ${TUNNEL_ID})"
 else
-  echo "secrets: no TUNNEL_TOKEN in .env, tunnel stays down until you add it"
+  echo "secrets: no tunnel credentials in deploy/home/cloudflared/, tunnel stays down until you create one"
 fi
 
 if [ -f /cookies/youtube-cookies.txt ]; then

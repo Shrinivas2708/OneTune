@@ -117,14 +117,44 @@ powercfg /change hibernate-timeout-ac 0
 
 ---
 
-## 5. Cloudflare Tunnel (get the token)
+## 5. Cloudflare Tunnel (command line, no Zero Trust signup)
 
-**Hostname:** the home API is `onetune-api.shribuilds.in`, not `api.onetune.shribuilds.in`. Cloudflare's free certificate only covers `shribuilds.in` and one level below it (`*.shribuilds.in`); a two-level name through the tunnel would fail with an SSL error unless you buy Advanced Certificate Manager. The old `api.onetune` name stays on Render during the switch-over (section 10).
+This creates a **locally-managed** tunnel with the `cloudflared` CLI. It works on the normal free Cloudflare account and never opens the Zero Trust billing page. `cloudflared` runs through Docker, so there's nothing to install. Commands are PowerShell, run from `deploy/home`.
 
-**Create the tunnel** (https://one.dash.cloudflare.com > Networks > Tunnels)
-1. **Create a tunnel** > **Cloudflared** > name `onetune-home` > Save.
-2. On "Install and run connectors", pick any OS and copy only the **token** (the long `eyJ...` string after `--token`). Don't run the install commands.
-3. Next > **Public hostname**: subdomain `onetune-api`, domain `shribuilds.in`, path empty, type `HTTP`, URL `api.onetune.svc.cluster.local:3000` > Save. Cloudflare creates the DNS record.
+**Hostname:** the home API is `onetune-api.shribuilds.in`. Cloudflare's free certificate only covers `shribuilds.in` and one level below it, so a two-level name like `api.onetune.shribuilds.in` would fail with an SSL error. The old `api.onetune` name stays on Render during the switch-over (section 10).
+
+```powershell
+cd $env:USERPROFILE\OneTune\deploy\home
+```
+
+**1. Log in** (once). It prints a link: open it, sign in to Cloudflare, click `shribuilds.in`, then **Authorize**.
+
+```powershell
+docker run --rm -it -v "${PWD}\cloudflared:/home/nonroot/.cloudflared" cloudflare/cloudflared:latest tunnel login
+```
+
+This saves `deploy/home/cloudflared/cert.pem`.
+
+**2. Create the tunnel.** Saves `deploy/home/cloudflared/<tunnel-id>.json` (the credentials).
+
+```powershell
+docker run --rm -v "${PWD}\cloudflared:/home/nonroot/.cloudflared" cloudflare/cloudflared:latest tunnel create onetune-home
+```
+
+**3. Point the hostname at it.** Creates the DNS record `onetune-api` -> `<tunnel-id>.cfargotunnel.com`.
+
+```powershell
+docker run --rm -v "${PWD}\cloudflared:/home/nonroot/.cloudflared" cloudflare/cloudflared:latest tunnel route dns onetune-home onetune-api.shribuilds.in
+docker run --rm -v "${PWD}\cloudflared:/home/nonroot/.cloudflared" cloudflare/cloudflared:latest tunnel list
+```
+
+**4. Put `cert.pem` somewhere safe.** It can create and delete tunnels and DNS records for the whole account; the cluster doesn't need it (only the `.json`). Move it to your password manager or an encrypted folder, and bring it back only to manage tunnels:
+
+```powershell
+Move-Item cloudflared\cert.pem $env:USERPROFILE\Documents\cloudflare-cert.pem
+```
+
+Both files are gitignored. On `docker compose up`, the `secrets` service turns the `.json` into the `cloudflared-credentials` Secret. The tunnel sends every request to the `api` Service.
 
 **Harden the zone** (`shribuilds.in` dashboard)
 - SSL/TLS > Edge Certificates: **Always Use HTTPS** ON, **Minimum TLS 1.2**
@@ -144,7 +174,6 @@ cp .env.example .env        # PowerShell: Copy-Item .env.example .env
 
 Edit `deploy/home/.env`:
 - `MONGODB_URI=` **required**: your Atlas connection string, e.g. `mongodb+srv://onetune:PASSWORD@cluster0.xxxxx.mongodb.net/OneTune?retryWrites=true&w=majority` (URL-encode special characters in the password)
-- `TUNNEL_TOKEN=` paste the token from step 5
 - `JWT_SECRET=` optional: Render's value, so existing logins keep working
 - Optional YouTube cookies: put them at `secrets/youtube-cookies.txt` in the repo root
 
@@ -330,7 +359,7 @@ k -n argocd annotate app onetune argocd.argoproj.io/refresh=hard --overwrite
 # Roll back: revert the bot's "chore(deploy): images -> ..." commit and push
 ```
 
-**Change a secret** (new tunnel token, new cookies, new JWT): edit `.env` or `secrets/youtube-cookies.txt`, then
+**Change a secret** (new tunnel credentials, new cookies, new JWT): edit `.env`, `secrets/youtube-cookies.txt` or `deploy/home/cloudflared/*.json`, then
 
 ```bash
 docker compose up -d                     # reruns "secrets", k3s reapplies
@@ -403,12 +432,12 @@ Test a restore once so you know it works.
 | `argocd` namespace empty after 5 min | Helm install job failing (network) | `k -n kube-system get pods \| grep helm-install`, then `k -n kube-system logs <pod>` |
 | `root` app missing | Argo CD CRDs weren't ready yet; k3s retries the install | wait, or `k -n kube-system delete job helm-install-argocd-root` to retry now |
 | OneTune pods `ImagePullBackOff` | Tags still `initial`, or GHCR packages private | Run the workflow (step 4); make packages public |
-| `CreateContainerConfigError` | Secret missing (e.g. no tunnel token) | Add it to `.env`, `docker compose up -d` |
+| `CreateContainerConfigError` on cloudflared | No tunnel credentials yet | Do section 5, then `docker compose up -d` |
 | `CrashLoopBackOff` "permission denied" | Image needs to write somewhere as non-root | Check logs; add an `emptyDir` for that path or drop `runAsUser` for that service |
 | `secrets` exits with "MONGODB_URI is missing" | `.env` not filled | Add the Atlas URI to `deploy/home/.env`, `docker compose up -d` |
 | api logs: Atlas timeout / `ServerSelectionError` | Home IP not in Atlas Network Access | Atlas > Network Access > add your IP (or `0.0.0.0/0`) |
 | api logs: `bad auth` | Wrong user/password, or special characters not URL-encoded | Fix `MONGODB_URI` in `.env`, `docker compose up -d`, restart api |
-| Tunnel down / 1033 | Wrong token, or UDP 7844 (QUIC) blocked | `k -n onetune logs deploy/cloudflared`; add `- --protocol` `- http2` before `run` in `cloudflared.yaml` |
+| Tunnel down / error 1033 | Credentials don't match the DNS record, or UDP 7844 (QUIC) blocked | `k -n onetune logs deploy/cloudflared`; add `- --protocol` `- http2` before `run` in `cloudflared.yaml` |
 | 502 from Cloudflare | api not Ready, or hostname URL typo | URL must be `api.onetune.svc.cluster.local:3000` |
 | localhost:8080 / 3001 not loading | `ui` waiting for services | `docker compose logs ui`; it retries every 5 s |
 | `vmks` OutOfSync on CRDs | First sync raced the operator | Click **Sync** once more in Argo CD |
