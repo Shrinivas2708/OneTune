@@ -5,7 +5,6 @@ namespace: onetune
 
 resources:
   - namespace.yaml
-  - mongodb.yaml
   - providers.yaml
   - api.yaml
   - cloudflared.yaml

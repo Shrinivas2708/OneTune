@@ -1,12 +1,30 @@
 #!/bin/sh
 # Runs before k3s on every `docker compose up`. Writes the Argo CD manifests and
-# a Secrets manifest into k3s's auto-deploy folder (/out). Passwords are
-# generated ONCE and kept in the "state" volume, so they stay valid for the
-# existing database on later runs.
+# a Secrets manifest into k3s's auto-deploy folder (/out). Generated values
+# (Grafana password, fallback JWT secret) are created ONCE and kept in the
+# "state" volume so they don't change between restarts.
 set -eu
 
 umask 077
 cp /static/*.yaml /out/
+
+# Values from deploy/home/.env
+MONGODB_URI="${MONGODB_URI:-}"
+TUNNEL_TOKEN="${TUNNEL_TOKEN:-}"
+
+case "$MONGODB_URI" in
+  mongodb://* | mongodb+srv://*) ;;
+  *)
+    echo "MONGODB_URI is missing or invalid in deploy/home/.env (expected mongodb+srv://...)" >&2
+    exit 1
+    ;;
+esac
+case "$MONGODB_URI" in
+  *'"'* | *'\'*)
+    echo "MONGODB_URI must not contain double quotes or backslashes" >&2
+    exit 1
+    ;;
+esac
 
 gen_hex() { tr -dc 'a-f0-9' </dev/urandom | head -c "$1"; }
 gen_alnum() { tr -dc 'A-Za-z0-9' </dev/urandom | head -c "$1"; }
@@ -15,7 +33,6 @@ FIRST_RUN=false
 if [ ! -f /state/generated.env ]; then
   FIRST_RUN=true
   {
-    echo "MONGO_PASS=$(gen_hex 48)"
     echo "GRAFANA_PASS=$(gen_hex 32)"
     echo "JWT_GENERATED=$(gen_alnum 64)"
   } >/state/generated.env
@@ -23,10 +40,7 @@ fi
 # shellcheck disable=SC1091
 . /state/generated.env
 
-# Values from deploy/home/.env (all optional)
 JWT="${JWT_SECRET:-$JWT_GENERATED}"
-TUNNEL_TOKEN="${TUNNEL_TOKEN:-}"
-
 if [ "${#JWT}" -lt 32 ]; then
   echo "JWT_SECRET in .env must be at least 32 characters" >&2
   exit 1
@@ -53,22 +67,12 @@ metadata:
 apiVersion: v1
 kind: Secret
 metadata:
-  name: mongodb-secrets
-  namespace: onetune
-type: Opaque
-stringData:
-  MONGO_INITDB_ROOT_USERNAME: "onetune"
-  MONGO_INITDB_ROOT_PASSWORD: "${MONGO_PASS}"
----
-apiVersion: v1
-kind: Secret
-metadata:
   name: api-secrets
   namespace: onetune
 type: Opaque
 stringData:
   JWT_SECRET: "${JWT}"
-  MONGODB_URI: "mongodb://onetune:${MONGO_PASS}@mongodb:27017/OneTune?authSource=admin"
+  MONGODB_URI: "${MONGODB_URI}"
 ---
 apiVersion: v1
 kind: Secret
@@ -118,7 +122,6 @@ if $FIRST_RUN; then
 
 =================== SAVE THESE IN YOUR PASSWORD MANAGER ===================
   Grafana login:  admin / ${GRAFANA_PASS}
-  MongoDB user:   onetune / ${MONGO_PASS}
   (Shown once. Argo CD password: see deploy/README.md)
 ===========================================================================
 EOF

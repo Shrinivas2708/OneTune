@@ -2,9 +2,10 @@
 # network policy controller).
 #
 #   internet --(tunnel)--> cloudflared --> api --> extractor / jiosaavn / spotify
-#                                           \--> mongodb <-- mongodb-backup
+#                               ^           \--> MongoDB Atlas (internet)
+#                  monitoring --+ (metrics on :2000)
 #
-# Egress to the internet is allowed (providers need YouTube, JioSaavn, Spotify),
+# Egress to the internet is allowed (Atlas, YouTube, JioSaavn, Spotify),
 # but private/LAN ranges are blocked so a crafted import URL can't reach your
 # router, NAS, or other machines on your home network.
 
@@ -98,24 +99,22 @@ spec:
         - protocol: TCP
           port: 8003
 ---
-# 5. mongodb <- api and the backup job only.
+# 5. cloudflared metrics <- VMAgent in the monitoring namespace only.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: mongodb-from-api-and-backup
+  name: cloudflared-metrics-from-monitoring
   namespace: onetune
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: mongodb
+      app.kubernetes.io/name: cloudflared
   policyTypes: ["Ingress"]
   ingress:
     - from:
-        - podSelector:
-            matchExpressions:
-              - key: app.kubernetes.io/name
-                operator: In
-                values: ["api", "mongodb-backup"]
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
       ports:
         - protocol: TCP
-          port: 27017
+          port: 2000

@@ -1,5 +1,6 @@
-# Nightly mongodump at 03:30 IST, keeps the last 14 archives on a separate volume.
-# Copy them off this PC regularly (see deploy/README.md, "Backups").
+# Nightly mongodump of your MongoDB Atlas database at 03:30 IST.
+# Keeps the last 14 archives on a local volume, so you have copies even on the
+# free Atlas tier (which has no backups). Copy them off this PC regularly.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -44,7 +45,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: dump
-              image: mongo:7
+              image: mongo:7 # only the mongodump tool is used
               command:
                 - /bin/sh
                 - -c
@@ -55,6 +56,8 @@ spec:
                   ls -1t /backups/onetune-*.archive.gz | tail -n +15 | xargs -r rm -f
                   ls -lh /backups
               env:
+                - name: HOME
+                  value: /tmp
                 - name: MONGODB_URI
                   valueFrom:
                     secretKeyRef:
@@ -73,7 +76,11 @@ spec:
               volumeMounts:
                 - name: backups
                   mountPath: /backups
+                - name: tmp
+                  mountPath: /tmp
           volumes:
             - name: backups
               persistentVolumeClaim:
                 claimName: mongodb-backups
+            - name: tmp
+              emptyDir: {}

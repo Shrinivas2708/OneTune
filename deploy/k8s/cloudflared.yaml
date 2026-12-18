@@ -38,6 +38,9 @@ spec:
             - --metrics
             - 0.0.0.0:2000
             - run
+          ports:
+            - name: metrics
+              containerPort: 2000
           env:
             - name: TUNNEL_TOKEN
               valueFrom:
@@ -58,7 +61,7 @@ spec:
           livenessProbe:
             httpGet:
               path: /ready
-              port: 2000
+              port: metrics
             initialDelaySeconds: 10
             periodSeconds: 10
             failureThreshold: 3
