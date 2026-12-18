@@ -24,5 +24,5 @@ function normalizeWebUrl(value: string): string {
 }
 
 export const adminConfig = {
-  apiUrl: import.meta.env.VITE_API_URL ?? "https://api.onetune.shribuilds.in",
+  apiUrl: import.meta.env.VITE_API_URL ?? "https://onetune-api.shribuilds.in",
 } as const;

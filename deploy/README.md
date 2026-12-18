@@ -10,7 +10,7 @@ You only need **Docker Desktop**. No kubectl, k3d or helm on the PC.
 
 ```
  Phone app / admin site
-          |  https://api.onetune.shribuilds.in
+          |  https://onetune-api.shribuilds.in
           v
    Cloudflare edge (TLS, WAF, rate limits)
           ^
@@ -53,7 +53,7 @@ If `extractor` crashes, only `extractor` restarts; search keeps working on JioSa
 
 ### Frontend: keep it on Vercel
 
-The website is static, the APK download page should work when your PC is off, and Vercel gives you a free CDN. Keep `website/` on Vercel with `VITE_API_URL=https://api.onetune.shribuilds.in`.
+The website is static, the APK download page should work when your PC is off, and Vercel gives you a free CDN. Keep `website/` on Vercel with `VITE_API_URL=https://onetune-api.shribuilds.in`.
 
 ---
 
@@ -75,15 +75,25 @@ The website is static, the APK download page should work when your PC is off, an
 - General: **Expose daemon on tcp://localhost:2375 without TLS** = OFF
 - Docker Compose v2.24 or newer (any recent Docker Desktop)
 
-**Give WSL enough memory.** Create `%UserProfile%\.wslconfig`:
+**Give WSL enough memory.** In PowerShell, check your RAM and cores first:
 
-```ini
+```powershell
+"{0:N0} GB RAM, {1} logical cores" -f ((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB), $env:NUMBER_OF_PROCESSORS
+```
+
+Give WSL about 60% of RAM (16 GB PC: `10GB`, 8 GB PC: `5GB`) and half the cores:
+
+```powershell
+@"
 [wsl2]
 memory=10GB
 processors=6
+"@ | Set-Content -Path "$env:USERPROFILE\.wslconfig" -Encoding ascii
+Get-Content "$env:USERPROFILE\.wslconfig"
+wsl --shutdown
 ```
 
-Then in PowerShell: `wsl --shutdown`, and restart Docker Desktop.
+Then restart Docker Desktop. If you set less than 10GB, also lower `mem_limit` in `deploy/home/compose.yaml` to about 1 GB below it.
 
 **Never sleep on AC power** (PowerShell as admin):
 
@@ -109,14 +119,12 @@ powercfg /change hibernate-timeout-ac 0
 
 ## 5. Cloudflare Tunnel (get the token)
 
-**Free up the hostname**
-1. Render: api service > Settings > Custom Domains > remove `api.onetune.shribuilds.in`.
-2. Cloudflare > `shribuilds.in` > DNS: delete the existing `api.onetune` record.
+**Hostname:** the home API is `onetune-api.shribuilds.in`, not `api.onetune.shribuilds.in`. Cloudflare's free certificate only covers `shribuilds.in` and one level below it (`*.shribuilds.in`); a two-level name through the tunnel would fail with an SSL error unless you buy Advanced Certificate Manager. The old `api.onetune` name stays on Render during the switch-over (section 10).
 
-**Create the tunnel** (Zero Trust > Networks > Tunnels)
-1. **Create a tunnel** > **Cloudflared** > name `onetune-home`.
-2. Copy only the **token** (the long string after `--token`). Skip the install commands.
-3. **Public hostname** > Add: subdomain `api.onetune`, domain `shribuilds.in`, service `HTTP`, URL `api.onetune.svc.cluster.local:3000`.
+**Create the tunnel** (https://one.dash.cloudflare.com > Networks > Tunnels)
+1. **Create a tunnel** > **Cloudflared** > name `onetune-home` > Save.
+2. On "Install and run connectors", pick any OS and copy only the **token** (the long `eyJ...` string after `--token`). Don't run the install commands.
+3. Next > **Public hostname**: subdomain `onetune-api`, domain `shribuilds.in`, path empty, type `HTTP`, URL `api.onetune.svc.cluster.local:3000` > Save. Cloudflare creates the DNS record.
 
 **Harden the zone** (`shribuilds.in` dashboard)
 - SSL/TLS > Edge Certificates: **Always Use HTTPS** ON, **Minimum TLS 1.2**
@@ -169,7 +177,7 @@ docker compose exec k3s kubectl -n argocd delete secret argocd-initial-admin-sec
 docker compose ps                                        # secrets exited 0; k3s and ui running
 docker compose exec k3s kubectl -n argocd get applications   # root, vmks, onetune: Synced / Healthy
 docker compose exec k3s kubectl get pods -A
-curl https://api.onetune.shribuilds.in/health
+curl https://onetune-api.shribuilds.in/health
 ```
 
 ### Shortcut for kubectl
@@ -282,11 +290,14 @@ After the app works from home: suspend the Render services. If Render had its ow
 
 ---
 
-## 10. Point the clients
+## 10. Switch the clients (no downtime)
 
-- **Mobile app:** same hostname, nothing to rebuild.
-- **Website / admin (Vercel):** `VITE_API_URL=https://api.onetune.shribuilds.in` (already the default).
-- **Old dev Compose stack** (repo root `docker-compose.yml`): `docker compose down` there. Its MongoDB publishes 27017 with no password.
+Render (old `api.onetune.shribuilds.in`) and the home cluster (new `onetune-api.shribuilds.in`) use the **same Atlas database**, so both can run at once while people update.
+
+1. **Website / admin (Vercel):** Project > Settings > Environment Variables: set `VITE_API_URL=https://onetune-api.shribuilds.in` (or rely on the new default in `website/src/config.ts`), then redeploy.
+2. **New APK** pointing at the new host: bump the version, build, tag (see "New app versions" in the main docs). The release workflow updates `release.json`, and the in-app update prompt tells existing users to update.
+3. **Watch Render's traffic** drop over a week or two, then suspend Render and delete the `api.onetune` DNS record.
+4. **Old dev Compose stack** (repo root `docker-compose.yml`): `docker compose down` there. Its MongoDB publishes 27017 with no password.
 
 ---
 
