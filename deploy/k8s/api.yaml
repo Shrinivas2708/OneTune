@@ -1,0 +1,99 @@
+# OneTune API (Bun + Hono). The only service the Cloudflare Tunnel can reach.
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: onetune
+spec:
+  selector:
+    app.kubernetes.io/name: api
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: onetune
+  labels:
+    app.kubernetes.io/name: api
+    app.kubernetes.io/part-of: onetune
+spec:
+  replicas: 1 # search cache is in-memory; keep 1 until it moves to a shared store
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: api
+        app.kubernetes.io/part-of: onetune
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000 # "bun" user in oven/bun images
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: ghcr.io/shrinivas2708/onetune-api
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: PORT
+              value: "3000"
+            - name: NODE_ENV
+              value: production # also disables /v1/internal routes
+            - name: LOG_LEVEL
+              value: info
+            - name: HOME
+              value: /tmp
+            - name: EXTRACTOR_URL
+              value: http://extractor:8001
+            - name: JIOSAAVN_URL
+              value: http://jiosaavn:3000
+            - name: SPOTIFY_URL
+              value: http://spotify:8003
+            # JWT_SECRET and MONGODB_URI
+          envFrom:
+            - secretRef:
+                name: api-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              memory: 768Mi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi

@@ -1,0 +1,95 @@
+# Build backend images, push them to GitHub Container Registry (ghcr.io), then
+# commit the new tags into deploy/k8s/kustomization.yaml. Argo CD on the home PC
+# sees that commit and rolls out the new pods. Nothing ever connects INTO your PC.
+
+name: Build images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/api/**"
+      - "packages/**"
+      - "services/**"
+      - "docker/**"
+      - "bun.lock"
+      - "package.json"
+      - ".github/workflows/build-images.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: build-images
+  cancel-in-progress: false
+
+permissions:
+  contents: write # commit the tag bump
+  packages: write # push to ghcr.io
+
+env:
+  REGISTRY: ghcr.io/shrinivas2708
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: api
+            dockerfile: docker/api.Dockerfile
+          - name: extractor
+            dockerfile: docker/extractor.Dockerfile
+          - name: spotify
+            dockerfile: docker/spotify.Dockerfile
+          - name: jiosaavn
+            dockerfile: docker/jiosaavn.Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.REGISTRY }}/onetune-${{ matrix.name }}:${{ github.sha }}
+            ${{ env.REGISTRY }}/onetune-${{ matrix.name }}:main
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  bump-tags:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: imranismail/setup-kustomize@v2
+
+      - name: Point manifests at the new images
+        working-directory: deploy/k8s
+        run: |
+          for svc in api extractor spotify jiosaavn; do
+            kustomize edit set image "ghcr.io/shrinivas2708/onetune-${svc}=ghcr.io/shrinivas2708/onetune-${svc}:${GITHUB_SHA}"
+          done
+
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add deploy/k8s/kustomization.yaml
+          git diff --cached --quiet && exit 0
+          git commit -m "chore(deploy): images -> ${GITHUB_SHA::7}"
+          git pull --rebase origin main
+          git push origin HEAD:main

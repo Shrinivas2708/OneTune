@@ -1,0 +1,25 @@
+# Argo CD project: this app may only deploy from your repo, only into the
+# "onetune" namespace, and may only create a Namespace at cluster scope.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: onetune
+  namespace: argocd
+spec:
+  description: OneTune self-hosted backend
+  sourceRepos:
+    - https://github.com/Shrinivas2708/OneTune.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: onetune
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceBlacklist:
+    # Secrets are created by hand; never let git manage or overwrite them.
+    - group: ""
+      kind: Secret
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
