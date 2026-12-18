@@ -6,7 +6,7 @@ Set-Location $PSScriptRoot\..
 
 . "$PSScriptRoot\android-apk-output.ps1"
 
-$env:EXPO_PUBLIC_API_URL = "https://api.onetune.shribuilds.in"
+$env:EXPO_PUBLIC_API_URL = "https://onetune-api.shribuilds.in"
 $env:EXPO_NO_METRO_WORKSPACE_ROOT = "1"
 
 Write-Host "API URL: $env:EXPO_PUBLIC_API_URL"

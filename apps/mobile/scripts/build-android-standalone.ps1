@@ -52,7 +52,7 @@ Remove-SubstDrives
 $repoRoot = Get-RepoRoot
 
 if (-not $env:EXPO_PUBLIC_API_URL) {
-  $env:EXPO_PUBLIC_API_URL = "https://api.onetune.shribuilds.in"
+  $env:EXPO_PUBLIC_API_URL = "https://onetune-api.shribuilds.in"
 }
 
 $env:EXPO_STANDALONE_BUILD = "1"

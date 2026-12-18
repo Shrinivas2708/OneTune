@@ -6,7 +6,7 @@ const appJson = require("./app.json");
 module.exports = () => {
   const isStandaloneBuild = process.env.EXPO_STANDALONE_BUILD === "1";
   const defaultApiUrl = isStandaloneBuild
-    ? "https://api.onetune.shribuilds.in"
+    ? "https://onetune-api.shribuilds.in"
     : "http://localhost:3000";
   const apiUrl = (process.env.EXPO_PUBLIC_API_URL ?? defaultApiUrl).replace(
     /\/+$/,
