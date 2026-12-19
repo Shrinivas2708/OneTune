@@ -1,11 +1,9 @@
-# Extra monitoring objects deployed by the "monitoring-extras" Argo CD app.
+# OneTune dashboard, deployed by the "monitoring-extras" Argo CD app.
+# (cloudflared is scraped via its prometheus.io/* pod annotations.)
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 namespace: monitoring
-
-resources:
-  - cloudflared-scrape.yaml
 
 # Grafana's sidecar loads every ConfigMap labeled grafana_dashboard=1.
 configMapGenerator:

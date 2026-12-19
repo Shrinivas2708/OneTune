@@ -1,0 +1,13 @@
+# victoria-metrics-single 0.53.0: one VictoriaMetrics server storing all metrics.
+# Defaults: https://github.com/VictoriaMetrics/helm-charts/blob/master/charts/victoria-metrics-single/values.yaml
+server:
+  # Fixed name, so vmagent and Grafana can use http://victoria-metrics:8428
+  fullnameOverride: victoria-metrics
+  retentionPeriod: 7d
+  persistentVolume:
+    enabled: true
+    storageClassName: local-path
+    size: 5Gi
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }

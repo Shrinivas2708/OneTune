@@ -20,7 +20,7 @@ You only need **Docker Desktop**. No kubectl, k3d or helm on the PC.
  │    ns argocd      Argo CD  -- pulls --> github.com/Shrinivas2708/OneTune          │
  │    ns onetune     cloudflared x2 -> api -> extractor / jiosaavn / spotify         │
  │                                     \-> MongoDB Atlas (internet) <- nightly dump  │
- │    ns monitoring  VMAgent -> VMSingle <- Grafana; kube-state-metrics, node-exp.   │
+ │    ns monitoring  vmagent -> victoria-metrics <- grafana; kube-state-metrics, n-e │
  │  Traefik (one URL, by path): / -> api, /argocd -> Argo CD, /grafana -> Grafana    │
  └───────────────────────────────────────────────────────────────────────────────────┘
           ^ images
@@ -43,7 +43,8 @@ Each one is a separate Kubernetes Deployment: it starts, restarts, scales and up
 | | `spotify` | Spotify metadata / imports |
 | | `cloudflared` x2 | Cloudflare Tunnel connectors |
 | | `mongodb-backup-*` | Nightly job: dumps Atlas to a local volume |
-| `monitoring` | `vmsingle`, `vmagent`, `vm-operator` | Metrics storage, scraping, management |
+| `monitoring` | `victoria-metrics-0` | Stores metrics (app `victoria-metrics`) |
+| | `vmagent`, `kube-state-metrics`, `node-exporter` | Scraping (app `victoria-metrics-k8s`) |
 | | `grafana` | Dashboards |
 | | `kube-state-metrics`, `node-exporter` | Kubernetes and node metrics |
 | `argocd` | `argocd-server`, `-repo-server`, `-application-controller`, `-redis`, `-applicationset-controller` | GitOps |
@@ -202,7 +203,6 @@ Everything is on **one URL**, split by path. The same paths work on the public t
 | `/` | https://onetune-api.shribuilds.in/health | http://localhost/health | OneTune API |
 | `/argocd` | https://onetune-api.shribuilds.in/argocd | http://localhost/argocd | Argo CD, user `admin` |
 | `/grafana` | https://onetune-api.shribuilds.in/grafana | http://localhost/grafana | Grafana, user `admin` |
-| | | http://vm.localhost/vmui | VictoriaMetrics query UI (this PC only) |
 
 How it's wired: Cloudflare Tunnel -> `cloudflared` -> Traefik -> by path. The DNS record for `onetune-api` (created by `cloudflared tunnel route dns`, section 5) is the only DNS you need.
 
@@ -225,7 +225,7 @@ docker exec onetune kubectl -n argocd delete secret argocd-initial-admin-secret
 ```powershell
 docker ps --filter name=onetune                            # Up
 docker exec onetune kubectl get pods -A                    # all Running / Completed
-docker exec onetune kubectl -n argocd get applications     # root, vmks, monitoring-extras, onetune: Synced / Healthy
+docker exec onetune kubectl -n argocd get applications     # root, victoria-metrics, victoria-metrics-k8s, grafana, monitoring-extras, onetune: Synced / Healthy
 curl.exe https://onetune-api.shribuilds.in/health
 ```
 
@@ -265,41 +265,40 @@ Everything else comes from git through Argo CD, so most changes are a `git push`
 deploy/cluster/manifests/argocd-root.yaml   creates App "root" -> deploy/argocd/apps
 deploy/argocd/apps/
   projects.yaml            (wave -1) AppProjects "onetune" and "platform"
-  monitoring.yaml          (wave 0)  App "vmks": victoria-metrics-k8s-stack 0.100.2
-  monitoring-extras.yaml   (wave 1)  App "monitoring-extras": OneTune dashboard + tunnel scrape
-  onetune.yaml             (wave 1)  App "onetune": deploy/k8s
+  victoria-metrics.yaml      (wave 0)  App "victoria-metrics": victoria-metrics-single 0.53.0
+  victoria-metrics-k8s.yaml  (wave 1)  App "victoria-metrics-k8s": vmagent 0.54.0 + kube-state-metrics 9.2.0 + node-exporter 6.0.1
+  grafana.yaml               (wave 1)  App "grafana": grafana 15.5.0 (Grafana 13.4)
+  monitoring-extras.yaml     (wave 1)  App "monitoring-extras": OneTune dashboard
+  onetune.yaml               (wave 1)  App "onetune": deploy/k8s
 ```
 
 - `onetune` project: only this repo, only the `onetune` namespace, never Secrets or RBAC.
-- `platform` project: only the VictoriaMetrics Helm repo (+ this repo for values), only `monitoring` / `kube-system`, cluster-wide objects allowed (the operator needs CRDs).
+- `platform` project: only the VictoriaMetrics, prometheus-community and grafana-community Helm repos (+ this repo for values), only `monitoring` / `kube-system`, cluster-wide objects allowed (scrapers need ClusterRoles).
 - To add something: drop another Application into `deploy/argocd/apps/` and push.
 
 ---
 
-## 8. Monitoring: VictoriaMetrics + Grafana
+## 8. Monitoring: three separate apps
 
-Values: `deploy/monitoring/values.yaml`.
+Each part is its own Argo CD app, so you can sync, roll back or debug one without touching the others. No operator or CRDs.
 
-| Component | Role |
-|---|---|
-| VM operator | Manages the VM resources below |
-| VMSingle | Stores metrics, 15 days, 10 Gi |
-| VMAgent | Scrapes every 30 s |
-| kube-state-metrics | Deployments, pods, restarts, PVCs, jobs |
-| node-exporter | Node CPU, memory, disk, network |
-| kubelet / cAdvisor | Per-container CPU, memory, network |
-| API server, CoreDNS | Control-plane health |
-| Grafana | VictoriaMetrics datasource + Kubernetes, node and VM dashboards preloaded |
+| Argo CD app | Charts | Pods | Values |
+|---|---|---|---|
+| `victoria-metrics` | victoria-metrics-single | `victoria-metrics-0`: stores metrics, 7 days, 5 Gi, at `http://victoria-metrics.monitoring.svc:8428` | `deploy/monitoring/victoria-metrics.yaml` |
+| `victoria-metrics-k8s` | victoria-metrics-agent, kube-state-metrics, prometheus-node-exporter | `vmagent` (scrapes every 60 s, writes to victoria-metrics), `kube-state-metrics`, `node-exporter` | `vmagent.yaml`, `kube-state-metrics.yaml`, `node-exporter.yaml` |
+| `grafana` | grafana | `grafana` at `<your-url>/grafana` | `deploy/monitoring/grafana.yaml` |
+| `monitoring-extras` | (kustomize) | OneTune dashboard ConfigMap | `deploy/monitoring/extras/` |
+
+What vmagent scrapes (chart defaults): Kubernetes API server, kubelet, cAdvisor (per-container CPU, memory, network), and every Service or Pod annotated `prometheus.io/scrape: "true"`: kube-state-metrics, node-exporter and the `cloudflared` pods.
 
 Open `<your-url>/grafana` > Dashboards:
-- **OneTune / Services** (made for this repo, `deploy/monitoring/extras/onetune-dashboard.json`):
+- **OneTune** folder > **OneTune / Services** (`deploy/monitoring/extras/onetune-dashboard.json`):
   - ready pods per service, restarts in the last 24 h, pods not Running
   - CPU, memory, memory vs limit, CPU throttling, network in/out, all per pod
   - Cloudflare Tunnel requests, errors and edge connections
   - hours since the last successful Atlas backup
-- **Kubernetes / Views / Global** and **Namespaces**: whole cluster
-- **Kubernetes / Views / Pods**: drill into one pod
-- **Node Exporter Full**: host CPU, RAM, disk
+- **Kubernetes** folder: Global, Namespaces, Nodes, Pods (dotdc), Node Exporter Full
+- **VictoriaMetrics** folder: VictoriaMetrics single, vmagent (is scraping healthy?)
 
 Lost the Grafana password:
 
@@ -307,12 +306,18 @@ Lost the Grafana password:
 k -n monitoring get secret grafana-admin -o go-template='{{index .data "admin-password" | base64decode}}'
 ```
 
+Check what vmagent is scraping:
+
+```bash
+k -n monitoring port-forward svc/vmagent 8429:8429   # http://localhost:8429/targets
+```
+
 **Choices made for k3s in a container**
-- Controller manager, scheduler, etcd and kube-proxy scrapes are off: k3s runs them inside one process on localhost and uses SQLite, not etcd.
 - node-exporter skips the host root mount, which fails when the node is a container.
-- Operator admission webhook is off: without cert-manager its cert changes every render and Argo CD would stay OutOfSync.
+- Grafana gets 768Mi: Grafana 13's first start (database migrations) needs more than the old 256Mi and was OOM-killed in a loop. Its liveness probe waits 120 s.
 - Grafana's password comes from the `grafana-admin` Secret so Argo CD doesn't rotate it.
-- Alerting (vmalert, Alertmanager) is off until you add a receiver (Telegram / Discord) in `alertmanager.config`.
+- Dashboards download from GitHub when Grafana starts.
+- No alerting yet. Add vmalert + Alertmanager as a fourth app when you want Telegram / Discord alerts.
 
 ---
 
@@ -462,7 +467,8 @@ Test a restore once so you know it works.
 | 502 from Cloudflare | api not Ready, or hostname URL typo | URL must be `api.onetune.svc.cluster.local:3000` |
 | `/argocd` or `/grafana` gives 404 | Argo CD / Grafana not deployed yet | Wait; `k get ingress -A`; `k get pods -A` |
 | http://localhost not loading | Port 80 taken on this PC (IIS, Skype) | Change `127.0.0.1:80:80` to `127.0.0.1:8088:80` in `compose.yaml`, use http://localhost:8088 |
-| `vmks` OutOfSync on CRDs | First sync raced the operator | Click **Sync** once more in Argo CD |
-| Grafana dashboards empty | VMAgent not scraping yet, or dashboard job failed | `k -n monitoring get pods,jobs`; delete a failed job and let Argo recreate it |
+| Grafana dashboards empty | vmagent not scraping yet | Grafana > VictoriaMetrics > vmagent dashboard, or the `/targets` page above |
+| Grafana pod restarting | Out of memory, or dashboard download failing | Argo CD > grafana pod > LOGS; raise `resources.limits.memory` in `grafana.yaml` |
+| `mongodb-backup` job failing | Atlas IP not allowed, or user lacks rights on the database | Argo CD > onetune > mongodb-backup pod > LOGS; check Atlas Network Access and the user's role |
 | node-exporter crashing | Mount not allowed | Confirm `hostRootFsMount.enabled: false` and `monitoring` labeled `enforce=privileged` |
 | YouTube "sign in to confirm" | Cookies expired | Replace `secrets/youtube-cookies.txt`, see "Change a secret" |

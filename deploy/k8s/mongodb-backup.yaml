@@ -52,7 +52,15 @@ spec:
                 - |
                   set -eu
                   ts=$(date +%Y%m%d-%H%M%S)
-                  mongodump --uri="$MONGODB_URI" --gzip --archive="/backups/onetune-$ts.archive.gz"
+                  # Dump only the app's database. The driver (client.db()) uses the
+                  # database in the URI, or "test" if the URI names none; without a
+                  # database mongodump tries every database, which a readWrite-only
+                  # Atlas user may not be allowed to list.
+                  db=$(printf '%s' "$MONGODB_URI" | sed -E 's#^mongodb(\+srv)?://[^/]+/?([^?]*).*#\2#')
+                  extra=""
+                  [ -n "$db" ] || extra="--db=test"
+                  echo "backup: dumping database ${db:-test}"
+                  mongodump --uri="$MONGODB_URI" $extra --gzip --archive="/backups/onetune-$ts.archive.gz"
                   ls -1t /backups/onetune-*.archive.gz | tail -n +15 | xargs -r rm -f
                   ls -lh /backups
               env:
