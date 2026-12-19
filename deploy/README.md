@@ -42,7 +42,6 @@ Each one is a separate Kubernetes Deployment: it starts, restarts, scales and up
 | | `jiosaavn` | JioSaavn API |
 | | `spotify` | Spotify metadata / imports |
 | | `cloudflared` x2 | Cloudflare Tunnel connectors |
-| | `mongodb-backup-*` | Nightly job: dumps Atlas to a local volume |
 | `monitoring` | `victoria-metrics-0` | Stores metrics (app `victoria-metrics`) |
 | | `vmagent`, `kube-state-metrics`, `node-exporter` | Scraping (app `victoria-metrics-k8s`) |
 | | `grafana` | Dashboards |
@@ -257,7 +256,7 @@ Everything else comes from git through Argo CD, so most changes are a `git push`
 
 | Volume | Holds |
 |---|---|
-| `data` | Cluster state, generated passwords, every PersistentVolume (VictoriaMetrics, Grafana, Atlas backup copies) |
+| `data` | Cluster state, generated passwords, every PersistentVolume (VictoriaMetrics, Grafana) |
 
 **Argo CD layout (app of apps)**
 
@@ -296,7 +295,6 @@ Open `<your-url>/grafana` > Dashboards:
   - ready pods per service, restarts in the last 24 h, pods not Running
   - CPU, memory, memory vs limit, CPU throttling, network in/out, all per pod
   - Cloudflare Tunnel requests, errors and edge connections
-  - hours since the last successful Atlas backup
 - **Kubernetes** folder: Global, Namespaces, Nodes, Pods (dotdc), Node Exporter Full
 - **VictoriaMetrics** folder: VictoriaMetrics single, vmagent (is scraping healthy?)
 
@@ -323,7 +321,7 @@ k -n monitoring port-forward svc/vmagent 8429:8429   # http://localhost:8429/tar
 
 ## 9. MongoDB Atlas
 
-The API and the backup job read `MONGODB_URI` from the `api-secrets` Secret, which comes from `deploy/home/.env`. No data moves: the app keeps using the same Atlas database Render used.
+The API reads `MONGODB_URI` from the `api-secrets` Secret, which comes from `deploy/home/.env`. No data moves: the app keeps using the same Atlas database Render used.
 
 **Check the API can reach Atlas**
 
@@ -391,29 +389,6 @@ docker compose up -d --force-recreate    # entrypoint rewrites Secrets; pods and
 k -n onetune rollout restart deploy/cloudflared deploy/extractor deploy/api
 ```
 
-### Backups
-
-A job dumps Atlas nightly at 03:30 IST and keeps the last 14 inside the `data` volume. The free Atlas tier has no backups of its own, so these matter. Copy them off the PC weekly.
-
-```bash
-# Run one now
-k -n onetune create job --from=cronjob/mongodb-backup backup-now-$(date +%s)
-
-# Copy all backups to ./mongo-backups (repo root, gitignore it or move it)
-mkdir -p mongo-backups
-docker run --rm -v onetune-home_data:/s:ro -v "$PWD/mongo-backups":/out alpine \
-  sh -c 'cp /s/storage/*mongodb-backups*/*.archive.gz /out/ && ls -lh /out'
-
-# Restore one INTO ATLAS (replaces current data there). WSL / Git Bash:
-read -rs MONGODB_URI   # paste the Atlas URI
-docker run --rm -i -e MONGODB_URI mongo:7 \
-  sh -c 'mongorestore --uri="$MONGODB_URI" --gzip --archive --drop' \
-  < mongo-backups/onetune-YYYYMMDD-HHMMSS.archive.gz
-unset MONGODB_URI
-```
-
-Test a restore once so you know it works.
-
 ### Upgrades
 
 - **Kubernetes:** change the `rancher/k3s` tag in `docker/cluster.Dockerfile` (one minor version at a time), push, then `docker compose pull; docker compose up -d`.
@@ -440,7 +415,7 @@ Test a restore once so you know it works.
 | Debug routes | `NODE_ENV=production` turns off `/v1/internal/*` | `api.yaml` |
 | Brute force | Cloudflare rate limit on `/v1/auth/*` | step 5 |
 | Deploy chain | Images built in Actions, pinned by commit SHA; every change is a git commit | `build-images.yml` |
-| Data | Disk encryption, nightly dumps, weekly off-PC copy | step 3, Backups |
+| Data | Disk encryption; Atlas keeps the data | step 3 |
 
 **Known trade-offs**
 - The `k3s` container runs `privileged` (Kubernetes needs it). It is reachable only from localhost and runs only images you choose.
@@ -469,6 +444,5 @@ Test a restore once so you know it works.
 | http://localhost not loading | Port 80 taken on this PC (IIS, Skype) | Change `127.0.0.1:80:80` to `127.0.0.1:8088:80` in `compose.yaml`, use http://localhost:8088 |
 | Grafana dashboards empty | vmagent not scraping yet | Grafana > VictoriaMetrics > vmagent dashboard, or the `/targets` page above |
 | Grafana pod restarting | Out of memory, or dashboard download failing | Argo CD > grafana pod > LOGS; raise `resources.limits.memory` in `grafana.yaml` |
-| `mongodb-backup` job failing | Atlas IP not allowed, or user lacks rights on the database | Argo CD > onetune > mongodb-backup pod > LOGS; check Atlas Network Access and the user's role |
 | node-exporter crashing | Mount not allowed | Confirm `hostRootFsMount.enabled: false` and `monitoring` labeled `enforce=privileged` |
 | YouTube "sign in to confirm" | Cookies expired | Replace `secrets/youtube-cookies.txt`, see "Change a secret" |

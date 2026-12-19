@@ -10,7 +10,6 @@ resources:
 - cloudflared.yaml
 - networkpolicies.yaml
 - ingress.yaml
-- mongodb-backup.yaml
 
 # Tags below are rewritten automatically by .github/workflows/build-images.yml
 # (one commit per build). Argo CD notices the commit and rolls out the new pods.
