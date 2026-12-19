@@ -18,21 +18,21 @@ metadata:
 spec:
   project: platform
   sources:
-    - repoURL: https://victoriametrics.github.io/helm-charts/
+    - repoURL: ghcr.io/victoriametrics/helm-charts
       chart: victoria-metrics-agent
       targetRevision: 0.54.0
       helm:
         releaseName: vmagent
         valueFiles:
           - $values/deploy/monitoring/vmagent.yaml
-    - repoURL: https://prometheus-community.github.io/helm-charts
+    - repoURL: ghcr.io/prometheus-community/charts
       chart: kube-state-metrics
       targetRevision: 9.2.0
       helm:
         releaseName: kube-state-metrics
         valueFiles:
           - $values/deploy/monitoring/kube-state-metrics.yaml
-    - repoURL: https://prometheus-community.github.io/helm-charts
+    - repoURL: ghcr.io/prometheus-community/charts
       chart: prometheus-node-exporter
       targetRevision: 6.0.1
       helm:

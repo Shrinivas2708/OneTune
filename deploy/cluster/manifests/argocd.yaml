@@ -32,7 +32,10 @@ spec:
         server.rootpath: /argocd
         server.basehref: /argocd
         # Less parallel work = less memory.
-        reposerver.parallelism.limit: 1
+        reposerver.parallelism.limit: 2
+        # Chart downloads on a home connection can take more than the 60 s default.
+        controller.repo.server.timeout.seconds: 300
+        server.repo.server.timeout.seconds: 300
         controller.status.processors: 5
         controller.operation.processors: 3
 
@@ -50,7 +53,7 @@ spec:
     repoServer:
       resources:
         requests: { cpu: 20m, memory: 96Mi }
-        limits: { memory: 384Mi }
+        limits: { memory: 512Mi }
 
     redis:
       resources:

@@ -44,6 +44,8 @@ spec:
   sourceRepos:
     - https://victoriametrics.github.io/helm-charts/
     - https://prometheus-community.github.io/helm-charts
+    - ghcr.io/victoriametrics/helm-charts
+    - ghcr.io/prometheus-community/charts
     - https://grafana-community.github.io/helm-charts
     - https://github.com/Shrinivas2708/OneTune.git
   destinations:
