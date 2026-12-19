@@ -46,6 +46,17 @@ while ((match = pattern.exec(src)) !== null) {
   patchedCount++;
 }
 
+// Newer React Native: Arguments.fromBundle() takes a non-null Bundle, but
+// Track.originalItem is Bundle?. Resolve null for a missing item instead.
+const nullableFromBundle =
+  /Arguments\.fromBundle\(\s*(musicService\.tracks\[[^\]]+\]\.originalItem)\s*\)/g;
+const beforeNullFix = src;
+src = src.replace(nullableFromBundle, "$1?.let { Arguments.fromBundle(it) }");
+if (src !== beforeNullFix) {
+  patchedCount++;
+  console.log("[patch-track-player] fixed nullable originalItem for fromBundle()");
+}
+
 if (patchedCount > 0) {
   fs.writeFileSync(modulePath, src);
   console.log(
