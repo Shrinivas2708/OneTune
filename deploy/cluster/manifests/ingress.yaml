@@ -1,0 +1,55 @@
+# Applied automatically by k3s on start. One URL, routed by path by Traefik:
+#   /argocd   -> Argo CD   (served with rootpath /argocd)
+#   /grafana  -> Grafana   (serve_from_sub_path)
+#   /         -> OneTune API (Ingress in deploy/k8s/ingress.yaml)
+# Works the same on https://onetune-api.shribuilds.in (Cloudflare Tunnel) and
+# http://localhost on this PC. No host rule, so any hostname pointed here works.
+# Namespaces are declared here too, so these Ingresses apply even if this file
+# is processed before the others.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argocd
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: argocd
+  namespace: argocd
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - path: /argocd
+            pathType: Prefix
+            backend:
+              service:
+                name: argocd-server
+                port:
+                  number: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grafana
+  namespace: monitoring
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - path: /grafana
+            pathType: Prefix
+            backend:
+              service:
+                name: vmks-grafana
+                port:
+                  number: 80

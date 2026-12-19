@@ -72,13 +72,13 @@ grafana:
     enabled: true
     storageClassName: local-path
     size: 1Gi
-  # http://grafana.localhost (Traefik inside the container; this PC only)
+  # Served under /grafana (Ingress in deploy/cluster/manifests/ingress.yaml).
   ingress:
-    enabled: true
-    ingressClassName: traefik
-    hosts:
-      - grafana.localhost
+    enabled: false
   grafana.ini:
+    server:
+      root_url: "%(protocol)s://%(domain)s:%(http_port)s/grafana/"
+      serve_from_sub_path: true
     analytics:
       check_for_updates: false
       reporting_enabled: false

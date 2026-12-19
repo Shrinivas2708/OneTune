@@ -9,6 +9,7 @@ resources:
 - api.yaml
 - cloudflared.yaml
 - networkpolicies.yaml
+- ingress.yaml
 - mongodb-backup.yaml
 
 # Tags below are rewritten automatically by .github/workflows/build-images.yml

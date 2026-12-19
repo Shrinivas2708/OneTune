@@ -26,18 +26,18 @@ spec:
 
     configs:
       params:
-        # Traefik serves the UI over plain HTTP on http://argocd.localhost (this PC only).
+        # Traefik terminates nothing: Cloudflare does TLS, Traefik serves HTTP.
         server.insecure: true
+        # Served under a sub-path: https://<api-host>/argocd and http://localhost/argocd
+        server.rootpath: /argocd
+        server.basehref: /argocd
         # Less parallel work = less memory.
         reposerver.parallelism.limit: 1
         controller.status.processors: 5
         controller.operation.processors: 3
 
+    # Ingress for /argocd lives in ingress.yaml next to this file.
     server:
-      ingress:
-        enabled: true
-        ingressClassName: traefik
-        hostname: argocd.localhost
       resources:
         requests: { cpu: 20m, memory: 64Mi }
         limits: { memory: 192Mi }
