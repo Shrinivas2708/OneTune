@@ -12,6 +12,7 @@ on:
       - "packages/**"
       - "services/**"
       - "docker/**"
+      - "deploy/cluster/**"
       - "bun.lock"
       - "package.json"
       - ".github/workflows/build-images.yml"
@@ -43,6 +44,10 @@ jobs:
             dockerfile: docker/spotify.Dockerfile
           - name: jiosaavn
             dockerfile: docker/jiosaavn.Dockerfile
+          # The all-in-one home image (k3s + bootstrap). Not tag-bumped below:
+          # deploy/home/compose.yaml uses :main.
+          - name: cluster
+            dockerfile: docker/cluster.Dockerfile
     steps:
       - uses: actions/checkout@v4
 
