@@ -13,7 +13,7 @@ metadata:
 spec:
   project: platform
   sources:
-    - repoURL: https://victoriametrics.github.io/helm-charts/
+    - repoURL: ghcr.io/victoriametrics/helm-charts
       chart: victoria-metrics-single
       targetRevision: 0.53.0
       helm:

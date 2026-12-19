@@ -39,7 +39,7 @@ services:
         soft: 65535
         hard: 65535
     volumes:
-      - data:/var/lib/rancher/k3s # cluster state, metrics, Grafana, backups
+      - data:/var/lib/rancher/k3s # cluster state, metrics, Grafana
       - ./cloudflared:/etc/onetune/cloudflared:ro # tunnel <id>.json
       - ../../secrets:/etc/onetune/secrets:ro # optional youtube-cookies.txt
     ports:

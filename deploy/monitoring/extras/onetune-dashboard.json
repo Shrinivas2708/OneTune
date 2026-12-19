@@ -590,62 +590,6 @@
           "sort": "desc"
         }
       }
-    },
-    {
-      "id": 15,
-      "type": "row",
-      "title": "Backups",
-      "collapsed": false,
-      "gridPos": {
-        "x": 0,
-        "y": 46,
-        "w": 24,
-        "h": 1
-      },
-      "panels": []
-    },
-    {
-      "id": 16,
-      "type": "stat",
-      "title": "Hours since last successful Atlas backup",
-      "description": "Should stay under 24.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "VictoriaMetrics"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 47,
-        "w": 24,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "VictoriaMetrics"
-          },
-          "expr": "(time() - kube_cronjob_status_last_successful_time{namespace=\"onetune\",cronjob=\"mongodb-backup\"}) / 3600",
-          "legendFormat": "mongodb-backup",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "h"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value_and_name"
-      }
     }
   ],
   "templating": {
