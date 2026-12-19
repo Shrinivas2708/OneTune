@@ -54,7 +54,10 @@ JWT="$(printf '%s' "${JWT_SECRET:-}" | tr -d '\r')"
 
 # ── 3. Secrets manifest (base64 "data", so any characters are safe) ──────────
 OUT="$MANIFESTS/onetune-secrets.yaml"
-umask 077
+# Create the secrets file private (0600) WITHOUT changing this shell's umask:
+# k3s inherits the umask, and 077 makes containerd unpack image layers readable
+# by root only, so every non-root container fails ("permission denied").
+(umask 077; : >"$OUT")
 cat >"$OUT" <<EOF
 # Written by the onetune-cluster entrypoint on every start. Not in git.
 apiVersion: v1
@@ -149,6 +152,7 @@ fi
 
 # ── 5. Kubernetes ─────────────────────────────────────────────────────────────
 log "starting k3s"
+umask 022 # explicit: containerd must unpack images with normal permissions
 exec /bin/k3s server \
   --node-name=onetune-node \
   --disable=metrics-server \
