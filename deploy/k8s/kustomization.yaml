@@ -20,13 +20,13 @@ images:
   newTag: latest
 - name: ghcr.io/shrinivas2708/onetune-api
   newName: ghcr.io/shrinivas2708/onetune-api
-  newTag: fafa37dd9cd38bdad46d51642c01bc49547f4f3d
+  newTag: d7ca63076d3bd6232365ab639d94a3d7784d5dad
 - name: ghcr.io/shrinivas2708/onetune-extractor
   newName: ghcr.io/shrinivas2708/onetune-extractor
-  newTag: fafa37dd9cd38bdad46d51642c01bc49547f4f3d
+  newTag: d7ca63076d3bd6232365ab639d94a3d7784d5dad
 - name: ghcr.io/shrinivas2708/onetune-jiosaavn
   newName: ghcr.io/shrinivas2708/onetune-jiosaavn
-  newTag: fafa37dd9cd38bdad46d51642c01bc49547f4f3d
+  newTag: d7ca63076d3bd6232365ab639d94a3d7784d5dad
 - name: ghcr.io/shrinivas2708/onetune-spotify
   newName: ghcr.io/shrinivas2708/onetune-spotify
-  newTag: fafa37dd9cd38bdad46d51642c01bc49547f4f3d
+  newTag: d7ca63076d3bd6232365ab639d94a3d7784d5dad
