@@ -33,7 +33,8 @@ services:
       - ./cloudflared:/cloudflared:ro
       - k3s-manifests:/out
       - state:/state
-    command: ["/bin/sh", "/make-secrets.sh"]
+    # Strip Windows line endings (CRLF) in case Git checked the script out that way.
+    command: ["/bin/sh", "-c", "tr -d '\\r' < /make-secrets.sh > /tmp/run.sh && exec /bin/sh /tmp/run.sh"]
 
   k3s:
     image: *k3s-image
@@ -73,7 +74,7 @@ services:
     image: *k3s-image # has kubectl built in
     depends_on:
       - k3s
-    entrypoint: ["/bin/sh", "/ui.sh"]
+    entrypoint: ["/bin/sh", "-c", "tr -d '\\r' < /ui.sh > /tmp/ui.sh && exec /bin/sh /tmp/ui.sh"]
     restart: unless-stopped
     volumes:
       - ./init/ui.sh:/ui.sh:ro
