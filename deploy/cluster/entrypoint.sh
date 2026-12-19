@@ -143,8 +143,9 @@ if $FIRST_RUN; then
   cat <<EOF
 
 =================== SAVE THIS IN YOUR PASSWORD MANAGER ===================
-  Grafana  http://grafana.localhost   admin / ${GRAFANA_PASS}
-  Argo CD  http://argocd.localhost    admin / see deploy/README.md
+  Grafana  <your-url>/grafana   admin / ${GRAFANA_PASS}
+  Argo CD  <your-url>/argocd    admin / see deploy/README.md
+  (<your-url> = https://onetune-api.shribuilds.in or http://localhost)
 ==========================================================================
 
 EOF

@@ -21,7 +21,7 @@ You only need **Docker Desktop**. No kubectl, k3d or helm on the PC.
  │    ns onetune     cloudflared x2 -> api -> extractor / jiosaavn / spotify         │
  │                                     \-> MongoDB Atlas (internet) <- nightly dump  │
  │    ns monitoring  VMAgent -> VMSingle <- Grafana; kube-state-metrics, node-exp.   │
- │  Traefik ingress -> argocd.localhost, grafana.localhost, vm.localhost (this PC)   │
+ │  Traefik (one URL, by path): / -> api, /argocd -> Argo CD, /grafana -> Grafana    │
  └───────────────────────────────────────────────────────────────────────────────────┘
           ^ images
    GitHub Actions -> ghcr.io/shrinivas2708/onetune-*  (and bumps tags in deploy/k8s)
@@ -195,14 +195,18 @@ docker logs onetune 2>&1 | Select-String "onetune:|Grafana|Argo"    # SAVE the G
 
 Wait 5 to 10 minutes on first start (it downloads Argo CD, monitoring and the backend), then open:
 
-| URL | What |
-|---|---|
-| http://argocd.localhost | Argo CD, user `admin` |
-| http://grafana.localhost | Grafana, user `admin` |
-| http://vm.localhost/vmui | VictoriaMetrics query UI |
-| https://onetune-api.shribuilds.in/health | Public API through the tunnel |
+Everything is on **one URL**, split by path. The same paths work on the public tunnel URL and on this PC:
 
-`*.localhost` addresses resolve to your own PC in Chrome, Edge and Firefox, and only work on this PC.
+| Path | Public (tunnel) | This PC | What |
+|---|---|---|---|
+| `/` | https://onetune-api.shribuilds.in/health | http://localhost/health | OneTune API |
+| `/argocd` | https://onetune-api.shribuilds.in/argocd | http://localhost/argocd | Argo CD, user `admin` |
+| `/grafana` | https://onetune-api.shribuilds.in/grafana | http://localhost/grafana | Grafana, user `admin` |
+| | | http://vm.localhost/vmui | VictoriaMetrics query UI (this PC only) |
+
+How it's wired: Cloudflare Tunnel -> `cloudflared` -> Traefik -> by path. The DNS record for `onetune-api` (created by `cloudflared tunnel route dns`, section 5) is the only DNS you need.
+
+**Argo CD and Grafana are now on the internet.** They are protected only by their passwords, so change Argo CD's admin password right away (below) and keep Grafana's generated one.
 
 Argo CD's first password:
 
@@ -243,9 +247,10 @@ alias k='docker exec -i onetune kubectl'
 
 | Part | Job |
 |---|---|
-| `rancher/k3s:v1.34.13-k3s1` | Kubernetes. Kubernetes API on 127.0.0.1:6443 only, Secrets encrypted at rest, metrics-server off (VictoriaMetrics covers it), Traefik on for the `*.localhost` UIs |
+| `rancher/k3s:v1.34.13-k3s1` | Kubernetes. Kubernetes API on 127.0.0.1:6443 only, Secrets encrypted at rest, metrics-server off (VictoriaMetrics covers it), Traefik routes `/`, `/argocd`, `/grafana` |
 | `deploy/cluster/entrypoint.sh` | Runs on every start: checks `.env`, generates the Grafana password and a fallback JWT **once** (kept in the data volume), writes Namespaces + Secrets, copies the Argo CD manifests, then starts k3s |
-| `deploy/cluster/manifests/argocd.yaml` | Argo CD 3.6 via Helm, trimmed for a PC (no Dex, notifications or ApplicationSets; memory limits) with an ingress at `argocd.localhost` |
+| `deploy/cluster/manifests/argocd.yaml` | Argo CD 3.6 via Helm, trimmed for a PC (no Dex, notifications or ApplicationSets; memory limits), served under `/argocd` |
+| `deploy/cluster/manifests/ingress.yaml` | Path routing for `/argocd` and `/grafana` (the API's `/` is in `deploy/k8s/ingress.yaml`) |
 | `deploy/cluster/manifests/argocd-root.yaml` | The `root` app: points Argo CD at `deploy/argocd/apps` on GitHub |
 
 Everything else comes from git through Argo CD, so most changes are a `git push`, not an image rebuild. Rebuild the image only when `deploy/cluster/` changes (the workflow does it).
@@ -286,7 +291,7 @@ Values: `deploy/monitoring/values.yaml`.
 | API server, CoreDNS | Control-plane health |
 | Grafana | VictoriaMetrics datasource + Kubernetes, node and VM dashboards preloaded |
 
-Open http://grafana.localhost > Dashboards:
+Open `<your-url>/grafana` > Dashboards:
 - **OneTune / Services** (made for this repo, `deploy/monitoring/extras/onetune-dashboard.json`):
   - ready pods per service, restarts in the last 24 h, pods not Running
   - CPU, memory, memory vs limit, CPU throttling, network in/out, all per pod
@@ -418,8 +423,8 @@ Test a restore once so you know it works.
 
 | Area | What's in place | Where |
 |---|---|---|
-| Inbound exposure | No router ports. Only `api` is public, through the tunnel | `cloudflared.yaml`, Cloudflare |
-| Cluster admin | k8s API, Argo CD and Grafana only on 127.0.0.1 | `compose.yaml` |
+| Inbound exposure | No router ports. Public through the tunnel: API at `/`, Argo CD at `/argocd`, Grafana at `/grafana` (password-protected) | `cloudflared.yaml`, `ingress.yaml` |
+| Cluster admin | Kubernetes API only on 127.0.0.1 | `compose.yaml` |
 | Pod-to-pod | Default deny. cloudflared -> api -> providers only; monitoring may read cloudflared metrics | `networkpolicies.yaml` |
 | Home LAN | OneTune pods can't reach 10/8, 172.16/12, 192.168/16, 169.254/16 (blocks SSRF via import URLs) | `networkpolicies.yaml` |
 | Secrets | Generated locally, never in git, encrypted at rest in k3s, Argo CD can't manage them, not in images | `entrypoint.sh`, `projects.yaml`, `.dockerignore` |
@@ -455,7 +460,8 @@ Test a restore once so you know it works.
 | api logs: `bad auth` | Wrong user/password, or special characters not URL-encoded | Fix `MONGODB_URI` in `.env`, `docker compose up -d`, restart api |
 | Tunnel down / error 1033 | Credentials don't match the DNS record, or UDP 7844 (QUIC) blocked | `k -n onetune logs deploy/cloudflared`; add `- --protocol` `- http2` before `run` in `cloudflared.yaml` |
 | 502 from Cloudflare | api not Ready, or hostname URL typo | URL must be `api.onetune.svc.cluster.local:3000` |
-| `*.localhost` page not loading | Argo CD / Grafana not deployed yet, or port 80 taken | Wait; `k get ingress -A`; free port 80 (IIS, Skype) or change `127.0.0.1:80:80` to `127.0.0.1:8088:80` and use `http://grafana.localhost:8088` |
+| `/argocd` or `/grafana` gives 404 | Argo CD / Grafana not deployed yet | Wait; `k get ingress -A`; `k get pods -A` |
+| http://localhost not loading | Port 80 taken on this PC (IIS, Skype) | Change `127.0.0.1:80:80` to `127.0.0.1:8088:80` in `compose.yaml`, use http://localhost:8088 |
 | `vmks` OutOfSync on CRDs | First sync raced the operator | Click **Sync** once more in Argo CD |
 | Grafana dashboards empty | VMAgent not scraping yet, or dashboard job failed | `k -n monitoring get pods,jobs`; delete a failed job and let Argo recreate it |
 | node-exporter crashing | Mount not allowed | Confirm `hostRootFsMount.enabled: false` and `monitoring` labeled `enforce=privileged` |

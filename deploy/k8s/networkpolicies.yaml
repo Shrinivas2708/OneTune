@@ -1,7 +1,8 @@
 # Zero-trust networking inside the namespace (enforced by k3s's built-in
 # network policy controller).
 #
-#   internet --(tunnel)--> cloudflared --> api --> extractor / jiosaavn / spotify
+#   internet --(tunnel)--> cloudflared --> Traefik (kube-system) --> api --> extractor / jiosaavn / spotify
+#                                                   \--> Argo CD /argocd, Grafana /grafana
 #                               ^           \--> MongoDB Atlas (internet)
 #                  monitoring --+ (metrics on :2000)
 #
@@ -43,6 +44,17 @@ spec:
           port: 53
     - to:
         - podSelector: {}
+    # cloudflared hands public traffic to Traefik (port 8000 = Traefik's "web" entrypoint).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8000
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -53,11 +65,11 @@ spec:
               - 169.254.0.0/16
               - 100.64.0.0/10
 ---
-# 3. api <- cloudflared only.
+# 3. api <- Traefik (the tunnel and localhost both arrive through it).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: api-from-cloudflared
+  name: api-from-traefik
   namespace: onetune
 spec:
   podSelector:
@@ -66,9 +78,12 @@ spec:
   policyTypes: ["Ingress"]
   ingress:
     - from:
-        - podSelector:
+        - namespaceSelector:
             matchLabels:
-              app.kubernetes.io/name: cloudflared
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
       ports:
         - protocol: TCP
           port: 3000

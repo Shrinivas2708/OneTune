@@ -7,10 +7,11 @@
 # Inside the container: k3s (Kubernetes) -> Argo CD -> VictoriaMetrics + Grafana
 # + the OneTune backend + Cloudflare Tunnel. Each service is its own pod.
 #
-#   http://argocd.localhost    Argo CD (deploys + rollbacks)
-#   http://grafana.localhost   Grafana (cluster + OneTune dashboards)
-#   http://vm.localhost/vmui   VictoriaMetrics query UI
-#   https://onetune-api.shribuilds.in   public API (Cloudflare Tunnel)
+# One URL, routed by path (same on the public URL and on this PC):
+#   https://onetune-api.shribuilds.in/          API      (http://localhost/)
+#   https://onetune-api.shribuilds.in/argocd    Argo CD  (http://localhost/argocd)
+#   https://onetune-api.shribuilds.in/grafana   Grafana  (http://localhost/grafana)
+#   http://vm.localhost/vmui                    VictoriaMetrics UI (this PC only)
 #
 # kubectl without installing anything:
 #   docker exec onetune kubectl get pods -A
@@ -43,7 +44,7 @@ services:
       - ./cloudflared:/etc/onetune/cloudflared:ro # tunnel <id>.json
       - ../../secrets:/etc/onetune/secrets:ro # optional youtube-cookies.txt
     ports:
-      - "127.0.0.1:80:80" # *.localhost UIs via Traefik, this PC only
+      - "127.0.0.1:80:80" # http://localhost/{,argocd,grafana} via Traefik, this PC only
       - "127.0.0.1:6443:6443" # Kubernetes API, this PC only (optional)
 
 volumes:

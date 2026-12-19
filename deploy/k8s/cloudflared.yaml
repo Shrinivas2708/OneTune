@@ -5,7 +5,8 @@
 # dashboard needed). Credentials come from the "cloudflared-credentials" Secret,
 # written by deploy/home/init/make-secrets.sh from deploy/home/cloudflared/*.json.
 # DNS (onetune-api.shribuilds.in -> <tunnel-id>.cfargotunnel.com) is created by
-# `cloudflared tunnel route dns`. Every request on the tunnel goes to the api Service.
+# `cloudflared tunnel route dns`. Every request goes to Traefik, which routes by path:
+#   /argocd -> Argo CD   /grafana -> Grafana   / (everything else) -> api
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -45,7 +46,7 @@ spec:
             - --credentials-file
             - /etc/cloudflared/credentials.json
             - --url
-            - http://api.onetune.svc.cluster.local:3000
+            - http://traefik.kube-system.svc.cluster.local:80
             - $(TUNNEL_ID)
           ports:
             - name: metrics
