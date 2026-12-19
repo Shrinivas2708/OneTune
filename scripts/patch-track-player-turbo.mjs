@@ -10,54 +10,59 @@ if (!fs.existsSync(modulePath)) {
   process.exit(0);
 }
 
-let src = fs.readFileSync(modulePath, "utf8");
+const original = fs.readFileSync(modulePath, "utf8");
 
-if (!src.includes("= scope.launch") && !src.includes("=\n        scope.launch")) {
-  // Ensure multiline metadata method is closed after prior turbo patch runs.
-  src = src.replace(
-    /(fun updateMetadataForTrack[\s\S]*?        \}\n)(\n    @ReactMethod\n    fun updateNowPlayingMetadata)/,
-    "$1    }\n$2",
-  );
-  if (src !== fs.readFileSync(modulePath, "utf8")) {
-    fs.writeFileSync(modulePath, src);
-    console.log("[patch-track-player] fixed updateMetadataForTrack closing brace");
-  }
-  process.exit(0);
-}
-
-src = src.replace(/\)\s*=\s*scope\.launch\s*\{/g, ") {\n        scope.launch {");
-src = src.replace(/\)\s*=\s*\n\s*scope\.launch\s*\{/g, ") {\n        scope.launch {");
-
-const parts = src.split(/(?=@ReactMethod)/);
-const out = [parts[0]];
-
-for (let i = 1; i < parts.length; i++) {
-  let part = parts[i];
-  if (!part.includes("scope.launch {")) {
-    out.push(part);
-    continue;
-  }
-
-  const closeMatch = part.match(/\n( {4})\}\n(?=\n    @ReactMethod|\n\}$)/);
-  if (closeMatch && !part.includes(`${closeMatch[1]}}\n${closeMatch[1]}}`)) {
-    const indent = closeMatch[1];
-    const closeIdx = part.lastIndexOf(`\n${indent}}\n`);
-    if (closeIdx !== -1) {
-      part = `${part.slice(0, closeIdx + indent.length + 3)}\n${indent}}${part.slice(closeIdx + indent.length + 3)}`;
+// TurboModules reject @ReactMethod functions that return a value, and
+// `fun x(...) = scope.launch { ... }` returns a Job. Rewrite each one to
+// `fun x(...) { scope.launch { ... } }`, finding the end of the launch block
+// by counting braces (string templates like "${a}" are balanced, so they count
+// correctly). Already-patched files have no "= scope.launch" and are left alone.
+const pattern = /\)\s*=\s*scope\.launch\s*\{/g;
+let src = original;
+let match;
+let patchedCount = 0;
+while ((match = pattern.exec(src)) !== null) {
+  const openIdx = match.index + match[0].length - 1; // the "{" of scope.launch
+  let depth = 0;
+  let closeIdx = -1;
+  for (let i = openIdx; i < src.length; i++) {
+    if (src[i] === "{") depth++;
+    else if (src[i] === "}" && --depth === 0) {
+      closeIdx = i;
+      break;
     }
   }
-
-  out.push(part);
+  if (closeIdx === -1) {
+    console.error("[patch-track-player] unbalanced braces, not patching");
+    process.exit(1);
+  }
+  src =
+    src.slice(0, match.index) +
+    ") {\n        scope.launch {" +
+    src.slice(openIdx + 1, closeIdx + 1) +
+    "\n    }" +
+    src.slice(closeIdx + 1);
+  pattern.lastIndex = match.index;
+  patchedCount++;
 }
 
-let patched = out.join("");
-patched = patched.replace(
-  /(fun updateMetadataForTrack[\s\S]*?        \}\n)(\n    @ReactMethod\n    fun updateNowPlayingMetadata)/,
-  "$1    }\n$2",
-);
+// Newer React Native: Arguments.fromBundle() takes a non-null Bundle, but
+// Track.originalItem is Bundle?. Resolve null for a missing item instead.
+const nullableFromBundle =
+  /Arguments\.fromBundle\(\s*(musicService\.tracks\[[^\]]+\]\.originalItem)\s*\)/g;
+const beforeNullFix = src;
+src = src.replace(nullableFromBundle, "$1?.let { Arguments.fromBundle(it) }");
+if (src !== beforeNullFix) {
+  patchedCount++;
+  console.log("[patch-track-player] fixed nullable originalItem for fromBundle()");
+}
 
-fs.writeFileSync(modulePath, patched);
-console.log("[patch-track-player] applied TurboModule compatibility patch");
+if (patchedCount > 0) {
+  fs.writeFileSync(modulePath, src);
+  console.log(
+    `[patch-track-player] applied TurboModule compatibility patch (${patchedCount} methods)`,
+  );
+}
 
 const musicServicePath = path.join(
   process.cwd(),
