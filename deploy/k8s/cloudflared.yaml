@@ -25,6 +25,11 @@ spec:
       labels:
         app.kubernetes.io/name: cloudflared
         app.kubernetes.io/part-of: onetune
+      annotations:
+        # vmagent scrapes tunnel metrics (requests, errors, edge connections).
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "2000"
+        prometheus.io/path: /metrics
     spec:
       automountServiceAccountToken: false
       securityContext:

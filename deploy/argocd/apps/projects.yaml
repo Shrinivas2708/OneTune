@@ -28,10 +28,10 @@ spec:
     - group: rbac.authorization.k8s.io
       kind: RoleBinding
 ---
-# platform: cluster add-ons (monitoring). Needs CRDs, ClusterRoles and
-# webhooks, so it gets cluster-scoped access, but only from the pinned
-# VictoriaMetrics Helm repo plus your repo (for values), and only into
-# the "monitoring" namespace.
+# platform: monitoring add-ons (VictoriaMetrics, vmagent, kube-state-metrics,
+# node-exporter, Grafana). They need ClusterRoles to read cluster metrics, so
+# cluster-scoped objects are allowed, but only from these Helm repos plus your
+# repo (for values), and only into the "monitoring" namespace.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -43,6 +43,8 @@ spec:
   description: Cluster add-ons (VictoriaMetrics + Grafana)
   sourceRepos:
     - https://victoriametrics.github.io/helm-charts/
+    - https://prometheus-community.github.io/helm-charts
+    - https://grafana-community.github.io/helm-charts
     - https://github.com/Shrinivas2708/OneTune.git
   destinations:
     - server: https://kubernetes.default.svc
