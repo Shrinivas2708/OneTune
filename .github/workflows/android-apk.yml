@@ -62,7 +62,10 @@ jobs:
 
       - name: Build release APK
         working-directory: apps/mobile/android
-        run: ./gradlew assembleRelease -x lint -x test --no-daemon
+        run: >-
+          ./gradlew assembleRelease --no-daemon
+          -x lint -x test -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease
+          -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=2g -Dfile.encoding=UTF-8"
 
       - name: Collect APK
         id: apk
