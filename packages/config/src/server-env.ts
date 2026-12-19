@@ -19,6 +19,9 @@ const BaseServerEnvSchema = z.object({
   JIOSAAVN_URL: z.string().url().default("http://localhost:3001"),
   SPOTIFY_URL: z.string().url().default("http://localhost:8003"),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
+  // Base URL of the cluster ingress (Traefik). When set, GET /status also
+  // checks Grafana and Argo CD through it. Unset locally: those are skipped.
+  STATUS_PLATFORM_URL: z.string().url().optional(),
 });
 
 // Refuse to boot in production with a default or short JWT secret: it also

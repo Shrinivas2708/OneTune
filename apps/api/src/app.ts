@@ -12,6 +12,7 @@ import { internalRoutes } from "./routes/internal";
 import { libraryRoutes } from "./routes/library";
 import { musicRoutes } from "./routes/music";
 import { playlistRoutes } from "./routes/playlists";
+import { statusRoutes } from "./routes/status";
 import { streamMediaRoutes } from "./routes/stream-media";
 import type { AppEnv } from "./types";
 
@@ -23,6 +24,7 @@ export function createApp() {
   app.onError(errorHandler);
 
   app.route("/", healthRoutes);
+  app.route("/", statusRoutes);
   app.route("/v1/auth", authRoutes);
   app.route("/v1", streamMediaRoutes);
   app.route("/v1", musicRoutes);

@@ -27,6 +27,7 @@ export function Footer() {
               <NavAnchor href="#android">Android app</NavAnchor>
               <a href={siteConfig.webUrl}>Web version</a>
               <ApkLink href="#download">Direct install</ApkLink>
+              <a href="/status">System status</a>
               <span className="footer-muted">iOS · not available</span>
             </div>
             <div className="footer-col">
