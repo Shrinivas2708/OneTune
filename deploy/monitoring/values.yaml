@@ -1,4 +1,5 @@
-# Values for victoria-metrics-k8s-stack 0.100.2 on a single-node k3s cluster running in Docker (deploy/home).
+# Values for victoria-metrics-k8s-stack 0.100.2 inside the onetune-cluster container.
+# Tuned for a PC: 60 s scrapes, 7 days of data, tight memory limits.
 # Defaults: https://github.com/VictoriaMetrics/helm-charts/blob/master/charts/victoria-metrics-k8s-stack/values.yaml
 
 # Argo CD sets the release name; keep VMServiceScrapes pointing at the right Services.
@@ -11,36 +12,45 @@ victoria-metrics-operator:
   # forever. Validation is optional, so turn it off.
   admissionWebhooks:
     enabled: false
+  resources:
+    requests: { cpu: 20m, memory: 48Mi }
+    limits: { memory: 192Mi }
 
 # ── Storage: one VictoriaMetrics single-node instance ─────────────────────────
 vmsingle:
   enabled: true
   spec:
-    retentionPeriod: "15d"
+    retentionPeriod: "7d"
     storage:
       storageClassName: local-path
       accessModes: ["ReadWriteOnce"]
       resources:
         requests:
-          storage: 10Gi
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        memory: 1Gi
-
-# ── Scraper ───────────────────────────────────────────────────────────────────
-vmagent:
-  enabled: true
-  spec:
-    scrapeInterval: 30s
+          storage: 5Gi
     resources:
       requests:
         cpu: 50m
         memory: 128Mi
       limits:
         memory: 512Mi
+  # VictoriaMetrics' own query UI (vmui): http://vm.localhost/vmui
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    hosts:
+      - vm.localhost
+
+# ── Scraper ───────────────────────────────────────────────────────────────────
+vmagent:
+  enabled: true
+  spec:
+    scrapeInterval: 60s
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
 
 # Alerts: off for now (no receiver configured). Turn both on and add a
 # Telegram/Discord receiver in alertmanager.config when you want notifications.
@@ -52,7 +62,7 @@ alertmanager:
 # ── Grafana ───────────────────────────────────────────────────────────────────
 grafana:
   enabled: true
-  # Admin login comes from a Secret you create by hand (deploy/home/init/make-secrets.sh does it).
+  # Admin login comes from the grafana-admin Secret the container's entrypoint writes.
   # Without this, Argo CD would generate a new random password on every sync.
   admin:
     existingSecret: grafana-admin
@@ -62,9 +72,12 @@ grafana:
     enabled: true
     storageClassName: local-path
     size: 1Gi
-  # Not exposed: open it with `kubectl -n monitoring port-forward svc/vmks-grafana 3001:80`
+  # http://grafana.localhost (Traefik inside the container; this PC only)
   ingress:
-    enabled: false
+    enabled: true
+    ingressClassName: traefik
+    hosts:
+      - grafana.localhost
   grafana.ini:
     analytics:
       check_for_updates: false
@@ -75,10 +88,10 @@ grafana:
       allow_sign_up: false
   resources:
     requests:
-      cpu: 50m
-      memory: 128Mi
+      cpu: 20m
+      memory: 96Mi
     limits:
-      memory: 512Mi
+      memory: 256Mi
 
 # Kubernetes, node, and VictoriaMetrics dashboards (synced into Grafana by a job).
 defaultDashboards:
@@ -87,6 +100,9 @@ defaultDashboards:
 # ── What gets scraped ─────────────────────────────────────────────────────────
 kube-state-metrics:
   enabled: true
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
 
 prometheus-node-exporter:
   enabled: true
@@ -98,8 +114,9 @@ prometheus-node-exporter:
 kubelet:
   enabled: true # includes cAdvisor (per-container CPU / memory / network)
 
+# API server metrics are the biggest series source; off to save memory.
 kubeApiServer:
-  enabled: true
+  enabled: false
 
 coreDns:
   enabled: true

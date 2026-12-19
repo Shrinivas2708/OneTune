@@ -1,0 +1,58 @@
+# Applied automatically by k3s on start (baked into the onetune-cluster image).
+# k3s's built-in Helm controller installs Argo CD from the official chart,
+# trimmed to the parts a single-user home cluster needs.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: argocd
+  namespace: kube-system
+spec:
+  repo: https://argoproj.github.io/argo-helm
+  chart: argo-cd
+  version: 10.20.12 # Argo CD v3.6.6
+  targetNamespace: argocd
+  createNamespace: true
+  valuesContent: |-
+    # Keep the standard names (argocd-server, argocd-initial-admin-secret, ...).
+    fullnameOverride: argocd
+
+    # Not needed at home: SSO, notifications, ApplicationSets.
+    dex:
+      enabled: false
+    notifications:
+      enabled: false
+    applicationSet:
+      replicas: 0
+
+    configs:
+      params:
+        # Traefik serves the UI over plain HTTP on http://argocd.localhost (this PC only).
+        server.insecure: true
+        # Less parallel work = less memory.
+        reposerver.parallelism.limit: 1
+        controller.status.processors: 5
+        controller.operation.processors: 3
+
+    server:
+      ingress:
+        enabled: true
+        ingressClassName: traefik
+        hostname: argocd.localhost
+      resources:
+        requests: { cpu: 20m, memory: 64Mi }
+        limits: { memory: 192Mi }
+
+    controller:
+      resources:
+        requests: { cpu: 50m, memory: 192Mi }
+        limits: { memory: 512Mi }
+
+    repoServer:
+      resources:
+        requests: { cpu: 20m, memory: 96Mi }
+        limits: { memory: 384Mi }
+
+    redis:
+      resources:
+        requests: { cpu: 10m, memory: 32Mi }
+        limits: { memory: 96Mi }
