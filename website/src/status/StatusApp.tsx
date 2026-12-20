@@ -16,10 +16,15 @@ type Component = {
   detail?: string;
 };
 
+type HistoryState = State | "unknown";
+type Bucket = { start: string; status: HistoryState };
+type History = { buckets: Bucket[]; uptimePercent: number | null };
+
 type StatusPayload = {
   status: State;
   checkedAt: string;
   components: Component[];
+  history?: Record<string, History>;
   server: {
     uptimeSeconds: number;
     apiUptimeSeconds: number;
@@ -30,11 +35,8 @@ type StatusPayload = {
   };
 };
 
-type Sample = { t: number; s: State | "unknown" };
-
-const REFRESH_MS = 30_000;
-const HISTORY_LEN = 40;
-const HISTORY_KEY = "onetune-status-history-v1";
+const REFRESH_MS = 60_000;
+const BUCKET_MS = 30 * 60_000;
 const STATUS_URL = `${adminConfig.apiUrl.replace(/\/+$/, "")}/status`;
 const API_HOST = new URL(adminConfig.apiUrl).host;
 
@@ -70,22 +72,6 @@ const HEADLINE: Record<State | "unreachable", { title: string; sub: string }> = 
   },
 };
 
-function loadHistory(): Record<string, Sample[]> {
-  try {
-    return JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "{}");
-  } catch {
-    return {};
-  }
-}
-
-function saveHistory(history: Record<string, Sample[]>) {
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
-  } catch {
-    /* storage unavailable: keep it in memory only */
-  }
-}
-
 function formatDuration(seconds: number) {
   const d = Math.floor(seconds / 86400);
   const h = Math.floor((seconds % 86400) / 3600);
@@ -107,13 +93,6 @@ function formatAgo(ms: number) {
   return `${Math.floor(s / 60)}m ago`;
 }
 
-function uptimePercent(samples: Sample[] = []) {
-  const known = samples.filter((x) => x.s !== "unknown");
-  if (known.length === 0) return null;
-  const ok = known.filter((x) => x.s !== "down").length;
-  return Math.round((ok / known.length) * 1000) / 10;
-}
-
 function StatusPill({ state }: { state: State | "unknown" }) {
   return (
     <span className={`st-pill st-${state}`}>
@@ -123,32 +102,39 @@ function StatusPill({ state }: { state: State | "unknown" }) {
   );
 }
 
-function HistoryBar({ samples = [] }: { samples?: Sample[] }) {
-  const padded: Array<Sample | null> = [
-    ...Array<null>(Math.max(0, HISTORY_LEN - samples.length)).fill(null),
-    ...samples.slice(-HISTORY_LEN),
-  ];
+function formatTime(ms: number) {
+  return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function HistoryBar({ history }: { history?: History }) {
+  if (!history || history.buckets.length === 0) {
+    return <div className="st-history st-history-empty" aria-hidden="true" />;
+  }
   return (
     <div className="st-history" aria-hidden="true">
-      {padded.map((x, i) => (
-        <span
-          key={i}
-          className={`st-tick ${x ? `st-${x.s}` : "st-empty"}`}
-          title={x ? `${LABEL[x.s]} · ${new Date(x.t).toLocaleTimeString()}` : undefined}
-        />
-      ))}
+      {history.buckets.map((b) => {
+        const start = new Date(b.start).getTime();
+        const range = `${formatTime(start)}–${formatTime(start + BUCKET_MS)}`;
+        return (
+          <span
+            key={b.start}
+            className={`st-tick ${b.status === "unknown" ? "st-empty" : `st-${b.status}`}`}
+            title={b.status === "unknown" ? `${range} · No data` : `${range} · ${LABEL[b.status]}`}
+          />
+        );
+      })}
     </div>
   );
 }
 
 function ComponentRow({
   c,
-  samples,
+  history,
 }: {
   c: { id: string; name: string; description: string; status: State | "unknown"; latencyMs: number | null; detail?: string };
-  samples?: Sample[];
+  history?: History;
 }) {
-  const up = uptimePercent(samples);
+  const up = history?.uptimePercent ?? null;
   return (
     <li className="st-row">
       <div className="st-row-main">
@@ -164,9 +150,9 @@ function ComponentRow({
         </div>
       </div>
       <div className="st-row-history">
-        <HistoryBar samples={samples} />
+        <HistoryBar history={history} />
         <span className="st-uptime">
-          {up === null ? "No history yet" : `${up}% up`}
+          {up === null ? "No history yet" : `${up}% · 24h`}
         </span>
       </div>
     </li>
@@ -194,22 +180,8 @@ export default function StatusApp() {
   const [roundTrip, setRoundTrip] = useState<number | null>(null);
   const [lastChecked, setLastChecked] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
-  const [history, setHistory] = useState<Record<string, Sample[]>>(loadHistory);
   const [now, setNow] = useState(Date.now());
   const busy = useRef(false);
-  const lastIds = useRef<string[]>([]);
-
-  const record = useCallback((entries: Array<[string, Sample["s"]]>) => {
-    setHistory((prev) => {
-      const next = { ...prev };
-      const t = Date.now();
-      for (const [id, s] of entries) {
-        next[id] = [...(next[id] ?? []), { t, s }].slice(-HISTORY_LEN);
-      }
-      saveHistory(next);
-      return next;
-    });
-  }, []);
 
   const check = useCallback(async () => {
     if (busy.current) return;
@@ -222,26 +194,17 @@ export default function StatusApp() {
       const payload = (await res.json()) as StatusPayload;
       const rtt = Math.round(performance.now() - start);
       setData(payload);
-      lastIds.current = payload.components.map((c) => c.id);
       setReachable(true);
       setRoundTrip(rtt);
-      record([
-        ["edge", rtt > 3000 ? "degraded" : "operational"],
-        ...payload.components.map((c): [string, State] => [c.id, c.status]),
-      ]);
     } catch {
       setReachable(false);
       setRoundTrip(null);
-      record([
-        ["edge", "down"],
-        ...lastIds.current.map((id): [string, Sample["s"]] => [id, "unknown"]),
-      ]);
     } finally {
       setLastChecked(Date.now());
       setLoading(false);
       busy.current = false;
     }
-  }, [record]);
+  }, []);
 
   useEffect(() => {
     document.title = "Status · OneTune";
@@ -330,7 +293,7 @@ export default function StatusApp() {
                 latencyMs: roundTrip,
                 detail: reachable === false ? "No response from the server" : undefined,
               }}
-              samples={history.edge}
+              history={data?.history?.edge}
             />
           </ul>
           <div className="st-stats">
@@ -370,7 +333,7 @@ export default function StatusApp() {
               </div>
               <ul className="st-list">
                 {items.map((c) => (
-                  <ComponentRow key={c.id} c={c} samples={history[c.id]} />
+                  <ComponentRow key={c.id} c={c} history={data?.history?.[c.id]} />
                 ))}
               </ul>
             </section>
@@ -379,8 +342,9 @@ export default function StatusApp() {
 
         <section className="section st-foot">
           <p>
-            Checks run from the API every time this page refreshes (every 30 seconds). The history bars show the
-            last {HISTORY_LEN} checks made from this browser.
+            The server checks every service once a minute and keeps 30 days of results. Each bar is 30 minutes of
+            the last 24 hours: red means the service was down at some point in that half hour, or the server was
+            offline for 3 minutes or more. This page refreshes every minute.
           </p>
         </section>
       </main>
