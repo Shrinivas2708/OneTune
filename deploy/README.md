@@ -298,10 +298,11 @@ Open `<your-url>/grafana` > Dashboards:
 - **Kubernetes** folder: Global, Namespaces, Nodes, Pods (dotdc), Node Exporter Full
 - **VictoriaMetrics** folder: VictoriaMetrics single, vmagent (is scraping healthy?)
 
-Lost the Grafana password:
+Lost the Grafana password (PowerShell on the PC; user is `admin`):
 
-```bash
-k -n monitoring get secret grafana-admin -o go-template='{{index .data "admin-password" | base64decode}}'
+```powershell
+$p = docker exec onetune kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}'
+[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p))
 ```
 
 Check what vmagent is scraping:
