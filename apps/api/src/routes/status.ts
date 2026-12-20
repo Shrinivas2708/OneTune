@@ -2,6 +2,7 @@ import os from "node:os";
 import { Hono } from "hono";
 import { env } from "@vibevault/config/server";
 import { getDb } from "../lib/db";
+import { logger } from "../lib/logger";
 import type { AppEnv } from "../types";
 
 /**
@@ -22,10 +23,23 @@ type ComponentStatus = {
   detail?: string;
 };
 
+type HistoryState = ComponentState | "unknown";
+
+type HistoryBucket = { start: string; status: HistoryState };
+
+type ComponentHistory = {
+  /** Oldest first; one bucket per HISTORY_BUCKET_MS over the last HISTORY_WINDOW_MS. */
+  buckets: HistoryBucket[];
+  /** Share of minutes the component was not down, or null with no data yet. */
+  uptimePercent: number | null;
+};
+
 type StatusPayload = {
   status: ComponentState;
   checkedAt: string;
   components: ComponentStatus[];
+  /** Keyed by component id, plus "edge" for the server/tunnel itself. */
+  history?: Record<string, ComponentHistory>;
   server: {
     uptimeSeconds: number;
     apiUptimeSeconds: number;
@@ -41,8 +55,19 @@ const SLOW_MS = 2500;
 const CACHE_MS = 15_000;
 const startedAt = Date.now();
 
+// Server-side history: one sample per minute in MongoDB, kept 30 days.
+const RECORD_EVERY_MS = 60_000;
+const HISTORY_WINDOW_MS = 24 * 3600_000;
+const HISTORY_BUCKET_MS = 30 * 60_000;
+const COLLECTION = "status_checks";
+const MAX_GAP_MINUTES = 3;
+
+type CheckDoc = { at: Date; c: Record<string, ComponentState> };
+
 let cache: { at: number; payload: StatusPayload } | null = null;
 let inflight: Promise<StatusPayload> | null = null;
+let historyCache: { at: number; history: Record<string, ComponentHistory> } | null = null;
+let recorder: ReturnType<typeof setInterval> | null = null;
 
 async function timed(
   check: () => Promise<boolean | string>,
@@ -192,9 +217,7 @@ async function buildStatus(): Promise<StatusPayload> {
   };
 }
 
-export const statusRoutes = new Hono<AppEnv>();
-
-statusRoutes.get("/status", async (c) => {
+async function currentStatus(): Promise<StatusPayload> {
   if (!cache || Date.now() - cache.at > CACHE_MS) {
     inflight ??= buildStatus().finally(() => {
       inflight = null;
@@ -202,6 +225,116 @@ statusRoutes.get("/status", async (c) => {
     const payload = await inflight;
     cache = { at: Date.now(), payload };
   }
+  return cache.payload;
+}
+
+const SEVERITY: Record<HistoryState, number> = {
+  unknown: 0,
+  operational: 1,
+  degraded: 2,
+  down: 3,
+};
+
+/**
+ * Buckets the last 24 h of samples per component (worst state wins).
+ * Minutes with no sample at all mean the API itself was not running, so
+ * after the first sample in the window a bucket with no data counts as down.
+ */
+async function buildHistory(ids: string[]): Promise<Record<string, ComponentHistory>> {
+  const now = Date.now();
+  const bucketCount = HISTORY_WINDOW_MS / HISTORY_BUCKET_MS;
+  const windowStart = Math.floor((now - HISTORY_WINDOW_MS) / HISTORY_BUCKET_MS + 1) * HISTORY_BUCKET_MS;
+
+  const docs = await getDb()
+    .collection<CheckDoc>(COLLECTION)
+    .find({ at: { $gte: new Date(windowStart) } }, { projection: { _id: 0, at: 1, c: 1 } })
+    .sort({ at: 1 })
+    .toArray();
+
+  const firstAt = docs[0]?.at.getTime() ?? null;
+  const allIds = ["edge", ...ids];
+  const history: Record<string, ComponentHistory> = {};
+
+  for (const id of allIds) {
+    const worst: HistoryState[] = Array(bucketCount).fill("unknown");
+    const samples: number[] = Array(bucketCount).fill(0);
+    let ok = 0;
+    for (const doc of docs) {
+      const i = Math.floor((doc.at.getTime() - windowStart) / HISTORY_BUCKET_MS);
+      if (i < 0 || i >= bucketCount) continue;
+      const state: HistoryState =
+        id === "edge" ? "operational" : ((doc.c[id] as HistoryState | undefined) ?? "unknown");
+      if (state === "unknown") continue;
+      samples[i]!++;
+      if (SEVERITY[state] > SEVERITY[worst[i]!]) worst[i] = state;
+      if (state !== "down") ok++;
+    }
+
+    const buckets: HistoryBucket[] = worst.map((state, i) => {
+      const start = windowStart + i * HISTORY_BUCKET_MS;
+      if (firstAt === null || start + HISTORY_BUCKET_MS <= firstAt || start >= now) {
+        return { start: new Date(start).toISOString(), status: state };
+      }
+      // Minutes this bucket should have samples for, versus what it has.
+      const from = Math.max(start, firstAt);
+      const to = Math.min(start + HISTORY_BUCKET_MS, now);
+      const expectedHere = Math.floor((to - from) / RECORD_EVERY_MS);
+      const gap = expectedHere - samples[i]!;
+      // 3+ missing minutes: the API (or the whole server) was off. Shorter
+      // gaps are restarts and deploys.
+      const status: HistoryState = gap >= MAX_GAP_MINUTES ? "down" : state;
+      return { start: new Date(start).toISOString(), status };
+    });
+
+    // Expected one sample a minute since the first one we have.
+    const expected = firstAt === null ? 0 : Math.max(1, Math.round((now - firstAt) / RECORD_EVERY_MS));
+    const uptimePercent =
+      firstAt === null ? null : Math.min(100, Math.round((ok / expected) * 1000) / 10);
+
+    history[id] = { buckets, uptimePercent };
+  }
+  return history;
+}
+
+async function currentHistory(ids: string[]) {
+  if (!historyCache || Date.now() - historyCache.at > RECORD_EVERY_MS) {
+    historyCache = { at: Date.now(), history: await buildHistory(ids) };
+  }
+  return historyCache.history;
+}
+
+/** Records one sample a minute so history exists even when nobody has the page open. */
+export function startStatusRecorder(): void {
+  if (recorder) return;
+  const record = async () => {
+    try {
+      cache = null;
+      const payload = await currentStatus();
+      await getDb()
+        .collection<CheckDoc>(COLLECTION)
+        .insertOne({
+          at: new Date(payload.checkedAt),
+          c: Object.fromEntries(payload.components.map((x) => [x.id, x.status])),
+        });
+      historyCache = null;
+    } catch (error) {
+      logger.warn({ err: error }, "status recorder failed");
+    }
+  };
+  void record();
+  recorder = setInterval(() => void record(), RECORD_EVERY_MS);
+}
+
+export const statusRoutes = new Hono<AppEnv>();
+
+statusRoutes.get("/status", async (c) => {
+  const payload = await currentStatus();
+  let history: Record<string, ComponentHistory> | undefined;
+  try {
+    history = await currentHistory(payload.components.map((x) => x.id));
+  } catch {
+    history = undefined; // database down: still report live status
+  }
   c.header("Cache-Control", "public, max-age=10");
-  return c.json(cache.payload);
+  return c.json({ ...payload, history });
 });

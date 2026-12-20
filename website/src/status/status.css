@@ -253,6 +253,11 @@
   transform: scaleY(1.15);
 }
 
+.st-history-empty {
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
 .st-tick.st-empty {
   background: rgba(255, 255, 255, 0.06);
   opacity: 1;

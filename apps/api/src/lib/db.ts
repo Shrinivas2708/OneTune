@@ -80,4 +80,8 @@ async function ensureIndexes(database: Db): Promise<void> {
   await database
     .collection("user_top_artists")
     .createIndex({ userId: 1 }, { unique: true });
+  // Status page history: one sample a minute, expired after 30 days.
+  await database
+    .collection("status_checks")
+    .createIndex({ at: 1 }, { expireAfterSeconds: 30 * 24 * 3600 });
 }
