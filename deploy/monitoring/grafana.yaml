@@ -28,7 +28,7 @@ persistence:
   storageClassName: local-path
   size: 1Gi
 
-# /grafana on the one URL (Traefik). No host, so it works on the tunnel URL and localhost.
+# /grafana on the one URL (Traefik). No host rule; links point at root_url below.
 ingress:
   enabled: true
   ingressClassName: traefik
@@ -38,8 +38,15 @@ ingress:
 
 grafana.ini:
   server:
-    root_url: "%(protocol)s://%(domain)s:%(http_port)s/grafana/"
+    # Grafana builds links and plugin/asset URLs from this, so it must be the
+    # public address. The old "%(protocol)s://%(domain)s:%(http_port)s" form
+    # resolved to http://localhost:3000, so panels failed with
+    # "Error loading: stat / timeseries".
+    domain: onetune-api.shribuilds.in
+    root_url: https://onetune-api.shribuilds.in/grafana/
     serve_from_sub_path: true
+    # The frontend is several MB and comes through the tunnel from the PC.
+    enable_gzip: true
   analytics:
     check_for_updates: false
     reporting_enabled: false
