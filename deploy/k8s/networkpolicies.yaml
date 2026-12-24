@@ -2,9 +2,8 @@
 # network policy controller).
 #
 #   internet --(tunnel)--> cloudflared --> Traefik (kube-system) --> api --> extractor / jiosaavn / spotify
-#                                                   \--> Argo CD /argocd, Grafana /grafana
-#                               ^           \--> MongoDB Atlas (internet)
-#                  monitoring --+ (metrics on :2000)
+#                                                   \--> Argo CD /argocd
+#                                           \--> MongoDB Atlas (internet)
 #
 # Egress to the internet is allowed (Atlas, YouTube, JioSaavn, Spotify),
 # but private/LAN ranges are blocked so a crafted import URL can't reach your
@@ -113,23 +112,3 @@ spec:
           port: 3000
         - protocol: TCP
           port: 8003
----
-# 5. cloudflared metrics <- VMAgent in the monitoring namespace only.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: cloudflared-metrics-from-monitoring
-  namespace: onetune
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: cloudflared
-  policyTypes: ["Ingress"]
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: monitoring
-      ports:
-        - protocol: TCP
-          port: 2000

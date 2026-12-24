@@ -1,7 +1,7 @@
 # onetune-cluster: ONE image that runs the whole home stack.
 #
 # k3s (Kubernetes) + bootstrap manifests. On start it installs Argo CD, and
-# Argo CD deploys VictoriaMetrics + Grafana and the OneTune backend from git.
+# Argo CD deploys the OneTune backend from git.
 #
 # Build:  docker build -f docker/cluster.Dockerfile -t ghcr.io/shrinivas2708/onetune-cluster:main .
 # Run:    see deploy/home/compose.yaml
