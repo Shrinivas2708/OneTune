@@ -64,7 +64,7 @@ spec:
               value: http://jiosaavn:3000
             - name: SPOTIFY_URL
               value: http://spotify:8003
-            # GET /status also checks Grafana and Argo CD through Traefik.
+            # GET /status also checks Argo CD through Traefik.
             - name: STATUS_PLATFORM_URL
               value: http://traefik.kube-system.svc.cluster.local
             # JWT_SECRET and MONGODB_URI

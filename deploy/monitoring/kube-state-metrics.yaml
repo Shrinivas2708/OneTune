@@ -1,7 +1,0 @@
-# kube-state-metrics 9.2.0: object state (deployments, pods, restarts, jobs, PVCs).
-# prometheusScrape: true (chart default) annotates its Service so vmagent scrapes it.
-fullnameOverride: kube-state-metrics
-prometheusScrape: true
-resources:
-  requests: { cpu: 10m, memory: 32Mi }
-  limits: { memory: 128Mi }

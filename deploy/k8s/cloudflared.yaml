@@ -6,7 +6,7 @@
 # written by deploy/home/init/make-secrets.sh from deploy/home/cloudflared/*.json.
 # DNS (onetune-api.shribuilds.in -> <tunnel-id>.cfargotunnel.com) is created by
 # `cloudflared tunnel route dns`. Every request goes to Traefik, which routes by path:
-#   /argocd -> Argo CD   /grafana -> Grafana   / (everything else) -> api
+#   /argocd -> Argo CD   / (everything else) -> api
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -26,10 +26,6 @@ spec:
         app.kubernetes.io/name: cloudflared
         app.kubernetes.io/part-of: onetune
       annotations:
-        # vmagent scrapes tunnel metrics (requests, errors, edge connections).
-        prometheus.io/scrape: "true"
-        prometheus.io/port: "2000"
-        prometheus.io/path: /metrics
     spec:
       automountServiceAccountToken: false
       securityContext:

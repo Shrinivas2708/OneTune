@@ -4,7 +4,7 @@
 #   1. Writes Kubernetes Secrets from env vars + mounted files.
 #   2. Drops the Argo CD manifests into k3s's auto-deploy folder.
 #   3. Starts k3s. k3s installs Argo CD, Argo CD deploys the rest from git:
-#      monitoring (VictoriaMetrics + Grafana) and the OneTune backend.
+#      the OneTune backend.
 #
 # Inputs
 #   env  MONGODB_URI   required, MongoDB Atlas connection string
@@ -40,7 +40,6 @@ if [ ! -f "$STATE/generated.env" ]; then
   FIRST_RUN=true
   gen() { tr -dc "$1" </dev/urandom | head -c "$2"; }
   {
-    echo "GRAFANA_PASS=$(gen 'a-f0-9' 32)"
     echo "JWT_GENERATED=$(gen 'A-Za-z0-9' 64)"
   } >"$STATE/generated.env"
   chmod 600 "$STATE/generated.env"
@@ -68,13 +67,6 @@ metadata:
     pod-security.kubernetes.io/enforce: baseline
 ---
 apiVersion: v1
-kind: Namespace
-metadata:
-  name: monitoring
-  labels:
-    pod-security.kubernetes.io/enforce: privileged
----
-apiVersion: v1
 kind: Secret
 metadata:
   name: api-secrets
@@ -83,16 +75,6 @@ type: Opaque
 data:
   MONGODB_URI: "$(printf '%s' "$MONGODB_URI" | b64)"
   JWT_SECRET: "$(printf '%s' "$JWT" | b64)"
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: grafana-admin
-  namespace: monitoring
-type: Opaque
-data:
-  admin-user: "$(printf 'admin' | b64)"
-  admin-password: "$(printf '%s' "$GRAFANA_PASS" | b64)"
 EOF
 
 CRED_FILE=""
@@ -143,7 +125,6 @@ if $FIRST_RUN; then
   cat <<EOF
 
 =================== SAVE THIS IN YOUR PASSWORD MANAGER ===================
-  Grafana  <your-url>/grafana   admin / ${GRAFANA_PASS}
   Argo CD  <your-url>/argocd    admin / see deploy/README.md
   (<your-url> = https://onetune-api.shribuilds.in or http://localhost)
 ==========================================================================

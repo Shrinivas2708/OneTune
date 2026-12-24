@@ -169,15 +169,6 @@ async function buildStatus(): Promise<StatusPayload> {
     checks.push(
       {
         meta: {
-          id: "grafana",
-          name: "Grafana",
-          group: "platform",
-          description: "Metrics dashboards",
-        },
-        run: () => httpOk(`${platform}/grafana/api/health`),
-      },
-      {
-        meta: {
           id: "argocd",
           name: "Argo CD",
           group: "platform",

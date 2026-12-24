@@ -43,7 +43,7 @@ const API_HOST = new URL(adminConfig.apiUrl).host;
 const GROUPS: Array<{ id: Group; title: string; sub: string }> = [
   { id: "core", title: "Core", sub: "What every request depends on" },
   { id: "providers", title: "Music providers", sub: "Where tracks come from" },
-  { id: "platform", title: "Platform", sub: "Deploys and monitoring" },
+  { id: "platform", title: "Platform", sub: "Deploys from git" },
 ];
 
 const LABEL: Record<State | "unknown", string> = {
